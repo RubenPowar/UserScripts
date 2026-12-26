@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·tunnel vision
 // @description  Block YouTube distractions (userscript port of the Safari extension)
-// @version      1.17
+// @version      1.23
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -221,14 +221,34 @@ function nudgePlayer() {
   window.dispatchEvent(new Event("resize"));
 }
 
-// "Focus, Ruben!" under the buttons on a video. Older layouts have the row of
-// buttons on its own, outside the metadata section.
-const MOBILE_VIDEO_MESSAGE_CSS = `
-  ytm-watch ytm-slim-video-metadata-section-renderer::after,
-  ytm-slim-video-action-bar-renderer:not(ytm-slim-video-metadata-section-renderer *)::after {
+// "Focus, Ruben!" under the buttons on a video, and the pinning for the block
+// it belongs to (see pinBelowPlayer).
+const MOBILE_VIDEO_CSS = `
+  ytm-watch ytm-slim-video-metadata-section-renderer::after {
     content: "Focus, Ruben!"; display: block; text-align: center;
     padding: 24px 20px; font: 15px Roboto, sans-serif; color: #717171;
     border-top: 1px solid #e5e5e5;
+  }
+  html.rp-tv-pinned ytm-watch ytm-slim-video-metadata-section-renderer {
+    position: fixed !important; top: var(--rp-tv-top) !important;
+    left: 0 !important; right: 0 !important; margin: 0 !important;
+    box-sizing: border-box !important;
+  }
+  /* After a pull down, whatever holds the block is left shifted up by the height
+     of the top bar (48px) with a transform. That is what hid the title behind the
+     player, and a transform also stops anything inside from being pinned to the
+     screen. Switch off everything that has that effect, on all of its parents. */
+  html.rp-tv-pinned body,
+  html.rp-tv-pinned :has(ytm-slim-video-metadata-section-renderer) {
+    transform: none !important; translate: none !important; scale: none !important;
+    rotate: none !important; perspective: none !important; filter: none !important;
+    backdrop-filter: none !important; will-change: auto !important;
+    contain: none !important; container-type: normal !important;
+  }
+  /* With the block out of the flow the page would shrink to the video's height,
+     and iPhones can clip what's pinned to it. */
+  html.rp-tv-pinned ytm-app {
+    min-height: 100dvh !important; box-sizing: border-box !important; overflow: visible !important;
   }
 `;
 
@@ -241,11 +261,11 @@ const MOBILE_HOME_MESSAGE_CSS = `
   @media (prefers-color-scheme: dark) { body::after { background: #0f0f0f; } }
 `;
 
-function getMobileCSS(settings, pageType) {
+function getMobileCSS(pageType) {
   let css = "";
-  if (pageType === "video") css += MOBILE_VIDEO_MESSAGE_CSS;
+  if (pageType === "video") css += MOBILE_VIDEO_CSS;
 
-  if (settings.suggested) {
+  if (SETTINGS.suggested) {
     css += `
       ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model),
       ytm-shorts-lockup-view-model,
@@ -255,7 +275,7 @@ function getMobileCSS(settings, pageType) {
     `;
   }
 
-  if (settings.comments && pageType === "video") {
+  if (SETTINGS.comments && pageType === "video") {
     css += `
       ytm-item-section-renderer:has(yt-video-metadata-carousel-view-model),
       yt-comment-input-box-carousel-item-view-model,
@@ -266,21 +286,16 @@ function getMobileCSS(settings, pageType) {
     `;
   }
 
-  if (settings.suggested && pageType === "video") {
+  if (SETTINGS.suggested && pageType === "video") {
     css += `
       /* Newer layout: one box holds everything suggested under the video. */
       ytm-watch .related-items-container,
       ytm-item-section-renderer:has(ytm-video-with-context-renderer),
       ytm-video-with-context-renderer,
       ytm-related-chip-cloud-renderer { display: none !important; }
-      /* The suggestions under the video load lazily, and the sections that
-         hold them reserve their height before anything arrives in them. The
-         rules above only match a section once it has a video inside, so an
-         unfilled section keeps its reserved height and the page ends up with
-         a long scroll range containing nothing. That empty range is what lets
-         the title slide up behind the pinned player. Take the height away:
-         hide the sections that are still empty and the infinite-scroll
-         continuation, and stop any of them reserving space. */
+      /* Sections that load later reserve their height while still empty, which
+         leaves a long stretch of blank page. Hide them, and stop any of them
+         reserving space. */
       ytm-item-section-renderer:has(ytm-compact-video-renderer),
       ytm-item-section-renderer:has(ytm-continuation-item-renderer),
       ytm-watch ytm-item-section-renderer:not(:has(*)),
@@ -293,7 +308,7 @@ function getMobileCSS(settings, pageType) {
     `;
   }
 
-  if (settings.homepage && pageType === "home") {
+  if (SETTINGS.homepage && pageType === "home") {
     css += MOBILE_HOME_MESSAGE_CSS + `
       ytm-rich-grid-renderer,
       ytm-rich-item-renderer,
@@ -305,46 +320,58 @@ function getMobileCSS(settings, pageType) {
   return css;
 }
 
-// On the mobile watch page the player is pinned to the top and everything
-// below it scrolls underneath. That is right on an untouched video, where
-// there is a page of comments and suggestions to scroll through. With those
-// gone, scrolling does nothing except slide the title out of sight behind the
-// player. The CSS above removes the reserved height that causes most of it.
-// For the rest, when what remains fits on one screen the page is held at the
-// top (holdAtTop) and upward drags are cancelled (see Drags below).
+// On the mobile watch page the player is pinned to the screen and everything
+// below it scrolls underneath. With comments and suggestions gone, all that
+// does is slide the title out of sight behind the player. Locking or undoing
+// the scroll doesn't work reliably on iPhones, which bounce the page past its
+// ends. So the block under the player (title, buttons, message) is pinned to
+// the screen too, directly below it, and no scroll can move it. The page itself
+// stays free, which Safari needs for pull to refresh.
 
-// The last thing under the player worth keeping: the title, the row of buttons
-// below it, and the message. YouTube changed the elements in late 2026, so the
-// older one is the fallback. Without a match here the page isn't held.
 function belowPlayerBlock() {
-  return document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer") ||
-         document.querySelector("ytm-slim-video-action-bar-renderer");
+  return document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer");
 }
 
-function findScroller() {
-  const anchor = belowPlayerBlock() || document.querySelector("ytm-watch");
-  for (let el = anchor; el && el !== document.documentElement; el = el.parentElement) {
-    const oy = getComputedStyle(el).overflowY;
-    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 1) return el;
+let pinned = false;
+let touching = false; // the page may be mid-bounce, so don't measure
+
+// Where the block goes: where the page's layout has it, but never above the
+// bottom of the video. The block's container stays in the page when the block is
+// pinned, and offsetTop ignores both scrolling and transforms. Vinegar leaves
+// YouTube's own <video> parked off screen, so only count one that can be seen.
+function belowPlayerTop(block) {
+  let top = 0;
+  for (let el = block.parentElement; el; el = el.offsetParent) top += el.offsetTop;
+  for (const video of document.querySelectorAll("video")) {
+    const r = video.getBoundingClientRect();
+    if (r.top >= 0 && r.height > 50 && r.bottom < window.innerHeight * 0.9) top = Math.max(top, r.bottom);
   }
-  return document.scrollingElement || document.documentElement;
+  return Math.round(top);
 }
 
-// Puts the page back to the top if everything worth keeping fits on screen.
-// Returns whether it does.
-function holdAtTop() {
-  const last = belowPlayerBlock();
-  if (!last || getPageType() !== "video" || !(SETTINGS.suggested || SETTINGS.comments)) return false;
-  // An open panel or sheet (description, chapters, share) brings back real
-  // content and its own scrolling; stay out of the way.
-  if (document.querySelector('[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ' +
-      "ytm-sheet-view-model, tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel")) return false;
-
-  const scroller = findScroller();
-  const contentBottom = last.getBoundingClientRect().bottom + scroller.scrollTop;
-  if (contentBottom <= 0 || contentBottom > window.innerHeight) return false;
-  if (scroller.scrollTop > 0) scroller.scrollTop = 0;
-  return true;
+// Pins the block if it fits on screen, and unpins it if not (landscape).
+function pinBelowPlayer() {
+  if (touching) return;
+  const onVideoPage = getPageType() === "video";
+  // Only measure with the page at rest: mid-scroll, iPhones report pinned things
+  // as having moved when they haven't. The title can't move, but the page behind
+  // it can, and that looks wrong, so put it back to the top.
+  if (pinned && onVideoPage && window.scrollY !== 0) {
+    if (window.scrollY > 0) window.scrollTo(0, 0);
+    return;
+  }
+  const root = document.documentElement;
+  const block = belowPlayerBlock();
+  const top = block ? belowPlayerTop(block) : 0;
+  pinned = onVideoPage && SETTINGS.suggested && SETTINGS.comments && top > 0 &&
+    top + block.offsetHeight <= window.innerHeight && !isPlayerFullscreen();
+  root.classList.toggle("rp-tv-pinned", pinned);
+  if (!pinned) return;
+  // Go by where it lands, not by what was asked for: if something around the
+  // block still moves it, make up the difference.
+  const asked = parseFloat(root.style.getPropertyValue("--rp-tv-top"));
+  const off = window.scrollY === 0 ? Math.round(top - block.getBoundingClientRect().top) : 0;
+  root.style.setProperty("--rp-tv-top", `${isNaN(asked) ? top : asked + off}px`);
 }
 
 // ---- Drags on the mobile watch page ----------------------------------------
@@ -358,22 +385,25 @@ function holdAtTop() {
 // Don't try to judge the direction first: a finger often wobbles sideways, and
 // that lets drags through.
 //
-// On the player: moves are cancelled too. Left alone are taps, the progress
-// bar (in YouTube's player, or the bottom strip of Apple's), pinches, and
-// everything while in fullscreen, where a drag is how you get out.
+// On YouTube's player: moves are cancelled too. Left alone are taps, the
+// progress bar, pinches, and everything while in fullscreen, where a drag is how
+// you get out. Apple's player is left alone altogether.
 //
-// Below the player: dragging up slides the title behind the pinned player, and
-// iPhones let the page bounce that way even with nothing to scroll. So while
-// the page is held at the top, upward drags are cancelled. Downward drags are
-// left to Safari, which uses them for pull to refresh. Don't lock the page with
-// overflow: hidden or overscroll-behavior: none; that turns it off. Drags in a
-// panel or anything else that scrolls on its own are left alone.
+// Below the player: upward drags are cancelled, or the page would scroll behind
+// the pinned title. Downward ones are hidden from the page but not cancelled, so
+// Safari can still use them for pull to refresh. Don't lock the page with overflow:
+// hidden or overscroll-behavior: none; that turns it off. Drags in a panel or
+// anything else that scrolls on its own are left alone.
 const PLAYER = "#player-container-id, #movie_player, #player-control-overlay, .player-control-overlay";
 const SCRUBBER = '[role="slider"], input, yt-progress-bar, [class*="progress-bar" i], [class*="progressbar" i]';
 const PANEL = 'ytm-engagement-panel, ytm-sheet-view-model, ytm-menu, [role="dialog"]';
+const OPEN_PANEL = '[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ytm-sheet-view-model, ' +
+  "tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel";
 
 function scrollsItself(target) {
+  const block = belowPlayerBlock();
   for (let el = target; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el.contains(block)) return false; // this is the page, not a box in it
     if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) return true;
   }
   return false;
@@ -388,19 +418,17 @@ function isPlayerFullscreen() {
   return !!player && player.getBoundingClientRect().height > window.innerHeight * 0.9;
 }
 
-const DRAG_MIN = 10;       // px moved before a touch counts as a drag, not a tap
-const CONTROLS_STRIP = 60; // px at the bottom of the video kept for Apple's progress bar
+const DRAG_MIN = 10; // px moved before a touch counts as a drag, not a tap
 
 // Whether a touch starting here is one whose drag should be kept from the page.
-function takesDrag(target, y) {
+function takesDrag(target) {
   if (getPageType() !== "video" || !target.closest) return false;
-  if (!target.closest(PLAYER)) {
-    return !target.closest(PANEL) && !scrollsItself(target) && holdAtTop();
+  if (target.closest(PLAYER)) {
+    // Only YouTube's own controls. Apple's player (Vinegar) needs its drags.
+    return SETTINGS.suggested && !!target.closest("#player-control-overlay") &&
+           !target.closest(SCRUBBER) && !isPlayerFullscreen();
   }
-  const video = document.querySelector("video");
-  const onStrip = video && y > video.getBoundingClientRect().bottom - CONTROLS_STRIP;
-  return SETTINGS.suggested && !target.closest(SCRUBBER) && !isPlayerFullscreen() &&
-         !(onStrip && !target.closest("#player-control-overlay"));
+  return pinned && !target.closest(PANEL) && !document.querySelector(OPEN_PANEL) && !scrollsItself(target);
 }
 
 if (isMobile) {
@@ -408,9 +436,10 @@ if (isMobile) {
   let start = null;
 
   window.addEventListener("touchstart", e => {
+    touching = true;
     const { clientX: x, clientY: y } = e.touches[0];
     if (e.touches.length > 1) return; // a second finger joining: keep the first one's start
-    start = takesDrag(e.target, y) ? { x, y, onPlayer: !!e.target.closest(PLAYER) } : null;
+    start = takesDrag(e.target) ? { x, y, onPlayer: !!e.target.closest(PLAYER) } : null;
   }, { capture: true, passive: true });
 
   window.addEventListener("touchmove", e => {
@@ -422,14 +451,17 @@ if (isMobile) {
     if (start.onPlayer || (dy < 0 && -dy >= Math.abs(dx))) e.preventDefault();
   }, { capture: true, passive: false });
 
+  window.addEventListener("touchcancel", () => { touching = false; }, { capture: true, passive: true });
+
   window.addEventListener("touchend", e => {
+    touching = e.touches.length > 0;
     if (!start) return;
     const { clientX, clientY } = e.changedTouches[0];
     const dragged = Math.hypot(clientX - start.x, clientY - start.y) >= DRAG_MIN;
-    if (!e.touches.length) start = null;
     // YouTube's own controls need the end of every touch, or a long press
     // stays on. Without the moves they don't treat it as a drag.
-    if (dragged && !e.target.closest("#player-control-overlay")) e.stopImmediatePropagation();
+    if (dragged && !start.onPlayer) e.stopImmediatePropagation();
+    if (!e.touches.length) start = null;
   }, { capture: true, passive: true });
 }
 
@@ -442,7 +474,7 @@ function applyRules() {
     document.documentElement.appendChild(styleEl);
   }
   styleEl.textContent = isMobile
-    ? getMobileCSS(SETTINGS, getPageType())
+    ? getMobileCSS(getPageType())
     : Object.keys(DESKTOP_RULES).filter(key => SETTINGS[key]).map(key => DESKTOP_RULES[key]).join("");
 }
 
@@ -578,7 +610,7 @@ setInterval(() => {
     applyRules();
   }
   if (isMobile) {
-    holdAtTop();
+    pinBelowPlayer();
   } else {
     if (SETTINGS.suggested) filterGuide();
     watchSidebar();

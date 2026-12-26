@@ -4,7 +4,7 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 
 | Script | Version | Runs on | What it does |
 | --- | --- | --- | --- |
-| [**rp·tunnel vision**](#rptunnel-vision) | 1.17 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·tunnel vision**](#rptunnel-vision) | 1.23 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
 | [**rp·instavision**](#rpinstavision) | 0.14 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
 | [**CamelButton**](#camelbutton) | 1.2 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
 
@@ -140,9 +140,9 @@ On `m.youtube.com` every rule is scoped to the page it belongs on, using the URL
 
 On a video page, "Focus, Ruben!" appears under the like and share row. On the home page it sits below the top bar, with a background that follows the system light or dark appearance.
 
-**Title stays put.** On a phone, the player is pinned to the top and the page scrolls underneath it. Once suggestions and comments are gone, there's nothing left to scroll to, and dragging up would just slide the title behind the player. When the remaining content fits on one screen, the script holds the page at the top and cancels upward drags below the player. It stops when the content no longer fits, for example in landscape. Downward drags are left to Safari, so its own pull to refresh works.
+**Title stays put.** On a phone, the player is pinned to the screen and the page scrolls underneath it, which slid the title out of sight. With comments and suggestions hidden, the script pins the title, buttons and message to the screen too, directly below the player. It unpins them when they don't fit, for example in landscape. Dragging up does nothing, because the page would move behind the title. Dragging down is left to Safari for pull to refresh.
 
-**No drag to fullscreen.** Dragging on the video, or pulling down from below it, can send the video fullscreen, and breaks the layout if the video hasn't loaded. The script blocks both. Taps, progress bars and swiping out of fullscreen are left alone. It also works alongside the Vinegar extension, which swaps YouTube's player for Apple's.
+**No drag to fullscreen.** Pulling down from below the video can send it fullscreen, and breaks the layout if the video hasn't loaded. So can dragging on the video in YouTube's own player. The script blocks both. Taps, progress bars and swiping out of fullscreen are left alone, and so are drags on Apple's player, which the Vinegar extension swaps in.
 
 ### How it works
 
@@ -292,7 +292,7 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 **Commit and push** after each change:
 
 ```bash
-git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.18: describe the change" && git push
+git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.24: describe the change" && git push
 ```
 
 The `Claude outputs` folder is ignored by git.
@@ -302,6 +302,36 @@ The `Claude outputs` folder is ignored by git.
 ## Version history
 
 ### rp·tunnel vision
+
+#### 1.23 · 26 December 2026
+
+- Code cleanup, with no intended change in behaviour. Removed the check from 1.20 that unpinned a covered title, which is no longer needed now its position is corrected.
+
+#### 1.22 · 26 December 2026
+
+- Dragging up below the video does nothing again. The page was scrolling behind the pinned title.
+- Fixed the title moving down as the page scrolled. iPhones report pinned elements in the wrong place mid-scroll, so positions are now only measured with the page at rest.
+
+#### 1.21 · 26 December 2026
+
+- Found the cause of the title sliding behind the video: after a pull down, the content under the player is left shifted up by the height of the top bar (48px) with a transform. It was never a scroll. The shift is now cancelled.
+- The pinned title is placed by where it actually lands, so anything else that moves it is corrected.
+- Drags on Apple's player (Vinegar) are left alone; only those on YouTube's own controls are blocked.
+
+#### 1.20 · 26 December 2026
+
+- Changed how the pinned title's position is worked out: from the page layout and the video, not YouTube's player box.
+- If the pinned title ends up covered, it is unpinned.
+
+#### 1.19 · 26 December 2026
+
+- The title, buttons and message are now pinned to the screen below the player, so no scroll or bounce can move them. This replaces locking and undoing the scroll, which wasn't reliable on iPhones.
+- Dropped support for the older mobile layout.
+
+#### 1.18 · 26 December 2026
+
+- Fixed the title ending up behind the player after letting go of a pull down. The script checked the wrong element for scrolling, so it never put the page back.
+- Scrolls that get through are now undone as they happen, and the title is pushed clear of the player if the layout itself has shifted.
 
 #### 1.17 · 26 December 2026
 
