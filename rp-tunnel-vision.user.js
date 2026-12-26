@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         rp·tunnel vision
 // @description  Block YouTube distractions (userscript port of the Safari extension)
-// @version      1.11
+// @version      1.12
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @run-at       document-start
 // @inject-into  content
 // @noframes
 // ==/UserScript==
- 
+
 // Settings. The Safari extension exposes these as switches in its popup;
 // here they are fixed. Edit and save; the change applies on the next load.
 const SETTINGS = {
@@ -16,19 +16,17 @@ const SETTINGS = {
   suggested: true,  // Shorts, suggestions, action buttons, top bar, sidebar menu
   homepage: true    // search-only home page
 };
- 
+
 const isMobile = window.location.hostname === "m.youtube.com";
- 
+
 function getPageType() {
   const p = location.pathname;
-  if (p === "/" || p === "") return "home";
-  if (p.startsWith("/watch")) return "video";
-  if (p.startsWith("/shorts")) return "shorts";
-  if (p.startsWith("/feed/subscriptions")) return "subscriptions";
-  if (p.startsWith("/feed")) return "feed";
-  return "other";
+  return p === "/" ? "home" : p.startsWith("/watch") ? "video" : "other";
 }
- 
+
+// The fixed-panel layout with no panel open (see the comments rules).
+const FIXED_PANEL_EMPTY = `ytd-watch-flexy[using-fixed-panel]:not([fixed-panel-watch-next]):not(:has(ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]:not([target-id="engagement-panel-ads"])))`;
+
 const DESKTOP_RULES = {
   comments: `
     ytd-comments#comments,
@@ -61,9 +59,9 @@ const DESKTOP_RULES = {
        no panel is open, so Ask or a transcript still shows (the ads
        panel, hidden below, doesn't count). Variants that put
        suggestions in that panel ([fixed-panel-watch-next]) are left alone. */
-    ytd-watch-flexy[using-fixed-panel]:not([fixed-panel-watch-next]):not(:has(ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]:not([target-id="engagement-panel-ads"]))) #columns::after,
-    ytd-watch-flexy[using-fixed-panel]:not([fixed-panel-watch-next]):not(:has(ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]:not([target-id="engagement-panel-ads"]))) #secondary-split-scroll-spacer { display: none !important; }
-    ytd-watch-flexy[using-fixed-panel]:not([fixed-panel-watch-next]):not(:has(ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]:not([target-id="engagement-panel-ads"]))) #secondary { visibility: hidden !important; pointer-events: none !important; }
+    ${FIXED_PANEL_EMPTY} #columns::after,
+    ${FIXED_PANEL_EMPTY} #secondary-split-scroll-spacer { display: none !important; }
+    ${FIXED_PANEL_EMPTY} #secondary { visibility: hidden !important; pointer-events: none !important; }
   `,
   // Hides what's *in* the sidebar rather than the sidebar itself, so the
   // Ask (Gemini) panel can still open there.
@@ -168,7 +166,7 @@ const DESKTOP_RULES = {
     }
   `
 };
- 
+
 // With suggestions hidden, the right-hand column is empty unless the user
 // opens a panel (Ask, transcript, chapters). Mark #secondary-inner empty when
 // it has no height so CSS can collapse the column, and un-collapse it the
@@ -176,7 +174,7 @@ const DESKTOP_RULES = {
 // display: none so its contents keep a measurable height.
 let sidebarObserver = null;
 let observedInner = null;
- 
+
 // Judge emptiness by what's inside the column, not the column's own height.
 // On a livestream Safari gives #secondary-inner a height of its own (room
 // reserved for the chat) even with every child hidden, so measuring the
@@ -186,7 +184,6 @@ function sidebarIsEmpty(inner) {
 }
 
 function watchSidebar() {
-  if (isMobile) return;
   const inner = document.querySelector("ytd-watch-flexy #secondary-inner");
   if (!inner) return;
   // A ResizeObserver only reports changes. If the column is already empty on
@@ -202,7 +199,7 @@ function watchSidebar() {
   });
   sidebarObserver.observe(inner);
 }
- 
+
 // The player sizes its video and controls with JavaScript, recalculating on a
 // window resize. When CSS takes away the chat slot or the sidebar, the player's
 // box grows but the video inside stays at the old size until something resizes
@@ -210,7 +207,6 @@ function watchSidebar() {
 let lastLayout = "";
 
 function nudgePlayer() {
-  if (isMobile) return;
   const flexy = document.querySelector("ytd-watch-flexy");
   if (!flexy) return;
   const panels = flexy.querySelector("#panels-full-bleed-container");
@@ -230,10 +226,31 @@ const MOBILE_SCROLL_LOCK_CSS = `
   .rp-tv-locked { overflow: hidden !important; overscroll-behavior: none !important; }
   html.rp-tv-locked > body { overflow: hidden !important; }
 `;
- 
+
+// "Focus, Ruben!" under the buttons on a video. Older layouts have the row of
+// buttons on its own, outside the metadata section.
+const MOBILE_VIDEO_MESSAGE_CSS = `
+  ytm-watch ytm-slim-video-metadata-section-renderer::after,
+  ytm-slim-video-action-bar-renderer:not(ytm-slim-video-metadata-section-renderer *)::after {
+    content: "Focus, Ruben!"; display: block; text-align: center;
+    padding: 24px 20px; font: 15px Roboto, sans-serif; color: #717171;
+    border-top: 1px solid #e5e5e5;
+  }
+`;
+
+const MOBILE_HOME_MESSAGE_CSS = `
+  body::after {
+    content: "Focus, Ruben!"; position: fixed; top: 56px; left: 0; right: 0;
+    text-align: center; padding: 32px 20px; font: 15px Roboto, sans-serif;
+    color: #717171; background: #fff; pointer-events: none; z-index: 9999;
+  }
+  @media (prefers-color-scheme: dark) { body::after { background: #0f0f0f; } }
+`;
+
 function getMobileCSS(settings, pageType) {
   let css = MOBILE_SCROLL_LOCK_CSS;
- 
+  if (pageType === "video") css += MOBILE_VIDEO_MESSAGE_CSS;
+
   if (settings.suggested) {
     css += `
       ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model),
@@ -243,7 +260,7 @@ function getMobileCSS(settings, pageType) {
       ytm-pivot-bar-item-renderer:has(.pivot-shorts) { display: none !important; }
     `;
   }
- 
+
   if (settings.comments && pageType === "video") {
     css += `
       ytm-item-section-renderer:has(yt-video-metadata-carousel-view-model),
@@ -254,7 +271,7 @@ function getMobileCSS(settings, pageType) {
       yt-video-metadata-carousel-view-model { display: none !important; }
     `;
   }
- 
+
   if (settings.suggested && pageType === "video") {
     css += `
       /* Newer layout: one box holds everything suggested under the video. */
@@ -281,20 +298,19 @@ function getMobileCSS(settings, pageType) {
       }
     `;
   }
- 
+
   if (settings.homepage && pageType === "home") {
-    css += `
+    css += MOBILE_HOME_MESSAGE_CSS + `
       ytm-rich-grid-renderer,
       ytm-rich-item-renderer,
       ytm-rich-section-renderer,
       ytm-feed-filter-chip-bar-renderer { display: none !important; }
     `;
   }
- 
- 
+
   return css;
 }
- 
+
 // On the mobile watch page the player is pinned to the top and everything
 // below it scrolls underneath. That is right on an untouched video, where
 // there is a page of comments and suggestions to scroll through. With those
@@ -307,15 +323,14 @@ function getMobileCSS(settings, pageType) {
 // panel, a setting turned off).
 let lockedScroller = null;
 
-// The last thing under the player worth keeping: the row of buttons below the
-// title. YouTube replaced the first element with the second in late 2026
-// (yt-compactify-video-action-bar-view-model, inside this section). Without a
-// match here there is no scroll lock and no message, so keep both.
+// The last thing under the player worth keeping: the title, the row of buttons
+// below it, and the message. YouTube changed the elements in late 2026, so the
+// older one is the fallback. Without a match here there is no scroll lock.
 function belowPlayerBlock() {
-  return document.querySelector("ytm-slim-video-action-bar-renderer") ||
-         document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer");
+  return document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer") ||
+         document.querySelector("ytm-slim-video-action-bar-renderer");
 }
- 
+
 function findScroller() {
   const anchor = belowPlayerBlock() || document.querySelector("ytm-watch");
   for (let el = anchor; el && el !== document.documentElement; el = el.parentElement) {
@@ -324,53 +339,36 @@ function findScroller() {
   }
   return document.scrollingElement || document.documentElement;
 }
- 
+
 function unlockScroller() {
   if (!lockedScroller) return;
   lockedScroller.classList.remove("rp-tv-locked");
   lockedScroller = null;
 }
- 
+
 function clampWatchScroll() {
-  if (!isMobile) return;
-  if (getPageType() !== "video" || !(SETTINGS.suggested || SETTINGS.comments)) {
-    unlockScroller();
-    return;
-  }
+  const last = belowPlayerBlock();
   // An open panel or sheet (description, chapters, share) brings back real
   // content and its own scrolling; stay out of the way.
-  if (document.querySelector(
-      '[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"],' +
-      "ytm-sheet-view-model, tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel")) {
+  if (getPageType() !== "video" || !(SETTINGS.suggested || SETTINGS.comments) ||
+      document.querySelector('[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ' +
+        "ytm-sheet-view-model, tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel")) {
     unlockScroller();
     return;
   }
- 
-  // The message is injected immediately after the action bar, so it is the
-  // last thing on the page that is meant to be visible.
-  const last = document.querySelector(".rp-tv-message") || belowPlayerBlock();
   if (!last) return;
- 
+
   const scroller = lockedScroller || findScroller();
-  if (!scroller) return;
-  const isDoc = scroller === (document.scrollingElement || document.documentElement);
-  const scrollTop = isDoc ? window.scrollY : scroller.scrollTop;
-  const contentBottom = last.getBoundingClientRect().bottom + scrollTop;
- 
-  if (contentBottom > 0 && contentBottom <= window.innerHeight) {
-    if (scrollTop > 0) {
-      if (isDoc) window.scrollTo(0, 0);
-      else scroller.scrollTop = 0;
-    }
-    if (!lockedScroller) {
-      scroller.classList.add("rp-tv-locked");
-      lockedScroller = scroller;
-    }
-  } else {
+  const contentBottom = last.getBoundingClientRect().bottom + scroller.scrollTop;
+  if (contentBottom <= 0 || contentBottom > window.innerHeight) {
     unlockScroller();
+    return;
   }
+  if (scroller.scrollTop > 0) scroller.scrollTop = 0;
+  scroller.classList.add("rp-tv-locked");
+  lockedScroller = scroller;
 }
- 
+
 // ---- Drags on the mobile watch page ----------------------------------------
 //
 // On the player: YouTube enlarges the video as you drag up or down on it and
@@ -475,65 +473,18 @@ if (isMobile) {
 }
 
 let styleEl = null;
- 
-function applyRules(settings) {
+
+function applyRules() {
   if (!styleEl) {
     styleEl = document.createElement("style");
     styleEl.id = "rp-tunnel-vision-styles";
     document.documentElement.appendChild(styleEl);
   }
- 
-  if (isMobile) {
-    styleEl.textContent = getMobileCSS(settings, getPageType());
-  } else {
-    let css = "";
-    for (const [key, rule] of Object.entries(DESKTOP_RULES)) {
-      if (settings[key]) css += rule;
-    }
-    styleEl.textContent = css;
-  }
- 
-  if (isMobile) {
-    let attempts = 0;
-    function injectMessage() {
-      attempts++;
-      if (attempts > 20) return;
-      document.querySelectorAll(".rp-tv-message").forEach(e => e.remove());
- 
-      const pageType = getPageType();
- 
-      if (pageType === "video") {
-        const actionBar = belowPlayerBlock();
-        if (actionBar) {
-          const div = document.createElement("div");
-          div.className = "rp-tv-message";
-          div.textContent = "Focus, Ruben!";
-          div.style.cssText = `display:block!important;text-align:center;padding:24px 20px;font-size:15px;color:#717171;font-family:Roboto,sans-serif;border-top:1px solid #e5e5e5;`;
-          actionBar.insertAdjacentElement("afterend", div);
-          return;
-        }
-      }
- 
-      if (pageType === "home" && settings.homepage) {
-        const div = document.createElement("div");
-        div.className = "rp-tv-message";
-        div.textContent = "Focus, Ruben!";
-        const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        div.style.cssText = `position:fixed!important;top:56px!important;left:0!important;right:0!important;text-align:center!important;padding:32px 20px!important;font-size:15px!important;color:#717171!important;font-family:Roboto,sans-serif!important;pointer-events:none!important;z-index:9999!important;background:${isDark ? "#0f0f0f" : "#ffffff"}!important;`;
-        document.body.appendChild(div);
-        return;
-      }
- 
-      setTimeout(injectMessage, 500);
-    }
-    setTimeout(injectMessage, 500);
-  }
+  styleEl.textContent = isMobile
+    ? getMobileCSS(SETTINGS, getPageType())
+    : Object.keys(DESKTOP_RULES).filter(key => SETTINGS[key]).map(key => DESKTOP_RULES[key]).join("");
 }
- 
-function init() {
-  applyRules(SETTINGS);
-}
- 
+
 // Left guide (burger menu). YouTube now draws it as one flat list (Home,
 // Shorts, You, Subscriptions, Movies & TV, Music, Live, More) rather than in
 // separate sections, so the section rule above no longer catches the extras,
@@ -545,12 +496,11 @@ const GUIDE_KEEP = new Set([
   "history", "playlists", "watch later", "liked videos", "your videos",
   "your channel", "your clips", "your courses", "your podcasts", "downloads"
 ]);
-// Never kept, even though some of them link to a channel page.
+// YouTube's own sections that link to a channel page, so they would otherwise
+// pass for a subscription.
 const GUIDE_BLOCK = new Set([
-  "shorts", "movies & tv", "music", "live", "more", "explore", "trending",
-  "gaming", "news", "sport", "sports", "learning", "podcasts", "playables",
-  "shopping", "fashion & beauty", "courses", "films", "youtube premium",
-  "youtube music", "youtube kids", "youtube studio", "youtube labs"
+  "music", "live", "movies & tv", "films", "gaming", "news", "sport", "sports",
+  "learning", "podcasts", "shopping", "fashion & beauty"
 ]);
 const GUIDE_ROW_TAGS = "ytd-guide-entry-renderer, ytd-guide-collapsible-entry-renderer, " +
   "ytd-guide-collapsible-section-entry-renderer > #header, ytd-mini-guide-entry-renderer";
@@ -580,17 +530,14 @@ function guideRow(clickable, root) {
 }
 
 function filterGuide() {
-  if (isMobile || !SETTINGS.suggested) return;
   const roots = document.querySelectorAll("ytd-guide-renderer, ytd-mini-guide-renderer, tp-yt-app-drawer#guide");
   for (const root of roots) {
     for (const el of root.querySelectorAll(GUIDE_CLICKABLE)) {
       if (el.closest(".rp-tv-guide-hidden")) continue;
       const label = guideLabel(el);
       if (!label) continue;
-      const href = el.getAttribute("href") || "";
-      const isChannel = /^\/(@|channel\/)/.test(href);
-      const keep = !GUIDE_BLOCK.has(label) && (GUIDE_KEEP.has(label) || isChannel);
-      if (keep) continue;
+      const isChannel = /^\/(@|channel\/)/.test(el.getAttribute("href") || "");
+      if (GUIDE_KEEP.has(label) || (isChannel && !GUIDE_BLOCK.has(label))) continue;
       const row = guideRow(el, root);
       // Never hide a block that holds a kept entry (the You group, say).
       if ([...row.querySelectorAll(GUIDE_CLICKABLE)].some(c => c !== el &&
@@ -602,18 +549,20 @@ function filterGuide() {
 
 let lastUrl = location.href;
 setInterval(() => {
-  filterGuide();
-  watchSidebar();
-  nudgePlayer();
-  clampWatchScroll();
   if (location.href !== lastUrl) {
     lastUrl = location.href;
     unlockScroller();
-    document.querySelectorAll(".rp-tv-message").forEach(e => e.remove());
-    setTimeout(init, 300);
+    applyRules();
+  }
+  if (isMobile) {
+    clampWatchScroll();
+  } else {
+    if (SETTINGS.suggested) filterGuide();
+    watchSidebar();
+    nudgePlayer();
   }
 }, 300);
- 
+
 const observer = new MutationObserver(() => {
   if (styleEl && !document.getElementById("rp-tunnel-vision-styles")) {
     document.documentElement.appendChild(styleEl);
@@ -631,6 +580,5 @@ function whenRootExists(fn) {
 
 whenRootExists(() => {
   observer.observe(document.documentElement, { childList: true, subtree: false });
-  init();
+  applyRules();
 });
- 

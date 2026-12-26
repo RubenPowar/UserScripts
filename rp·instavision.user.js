@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·instavision
 // @description  Instagram limited to the people you follow: their posts and stories, no ads, no suggestions, no Reels feed, Explore reduced to search
-// @version      0.12
+// @version      0.13
 // @match        *://www.instagram.com/*
 // @run-at       document-start
 // @inject-into  content
@@ -132,13 +132,20 @@ function hideWithWrappers(el, reason) {
   hide(el, reason);
 }
 
-// Elements with no element children whose whole text is exactly `text`.
-function leavesWithText(root, text) {
-  const out = [];
+// Labels looked for on the page, matched against the whole text of an element
+// with no element children.
+const SUGGESTED_HEADINGS = ["Suggested for you", "Suggested reels", "Suggested posts"];
+const LABELS = new Set(["Ad", "Sponsored", "Follow", ...SUGGESTED_HEADINGS]);
+
+// Every label found under `root`, as label -> elements, in one pass.
+function findLabels(root) {
+  const found = new Map();
   for (const el of root.querySelectorAll("span, div, a, h2, h3, h4, button")) {
-    if (el.childElementCount === 0 && el.textContent.trim() === text) out.push(el);
+    if (el.childElementCount) continue;
+    const text = el.textContent.trim();
+    if (LABELS.has(text)) found.set(text, [...(found.get(text) || []), el]);
   }
-  return out;
+  return found;
 }
 
 // ---- Feed posts -------------------------------------------------------------
@@ -146,9 +153,8 @@ function leavesWithText(root, text) {
 // Ads carry an "Ad" label by the account name ("Sponsored" until late 2026).
 // "Ad" is short enough to turn up as a whole caption or comment on an ordinary
 // post, so it only counts when the post has no link of its own, as ads don't.
-function isAd(article) {
-  return leavesWithText(article, "Sponsored").length > 0 ||
-         (leavesWithText(article, "Ad").length > 0 && !article.querySelector(CONTENT_LINK));
+function isAd(article, labels) {
+  return labels.has("Sponsored") || (labels.has("Ad") && !article.querySelector(CONTENT_LINK));
 }
 
 // Only on the home feed. A post someone sends you is often from an account
@@ -161,25 +167,21 @@ function checkFeedPosts() {
 
 function checkPost(article) {
   if (article.dataset.rpHidden) return;
+  const labels = findLabels(article);
 
-  if (SETTINGS.hideAds && isAd(article)) {
+  if (SETTINGS.hideAds && isAd(article, labels)) {
     hide(article, "sponsored post");
     return;
   }
+  if (!SETTINGS.hideSuggested) return;
 
-  if (SETTINGS.hideSuggested) {
-    if (SUGGESTED_HEADINGS.some(h => leavesWithText(article, h).length)) {
-      rememberPost(article);
-      hide(article, "suggested post");
-      return;
-    }
-    // Posts from accounts you follow never show a Follow button next to the
-    // name. One that does is from someone you don't follow.
-    const header = article.querySelector("header") || article;
-    if (leavesWithText(header, "Follow").length) {
-      rememberPost(article);
-      hide(article, "post from an account you don't follow");
-    }
+  // Posts from accounts you follow never show a Follow button next to the
+  // name. One that does is from someone you don't follow.
+  const header = article.querySelector("header");
+  if (SUGGESTED_HEADINGS.some(h => labels.has(h)) ||
+      (header ? findLabels(header) : labels).has("Follow")) {
+    rememberPost(article);
+    hide(article, "suggested, or from an account you don't follow");
   }
 }
 
@@ -196,13 +198,13 @@ function checkPost(article) {
 // notifications page every "started following you" row has a Follow button,
 // so it took the whole notifications list with it.
 
-const SUGGESTED_HEADINGS = ["Suggested for you", "Suggested reels", "Suggested posts"];
 const NOTIFICATION_TEXT = /started following|liked your|commented|mentioned you|replied to|requested to follow|tagged you/i;
 
 function hideSuggestedBlocks() {
+  const labels = findLabels(document.body);
   for (const text of SUGGESTED_HEADINGS) {
     const target = text === "Suggested for you" ? 'a[href*="/explore/people"]' : CONTENT_LINK;
-    for (const heading of leavesWithText(document.body, text)) {
+    for (const heading of labels.get(text) || []) {
       if (heading.closest("article") || heading.closest("[data-rp-hidden]")) continue;
       let box = heading;
       let found = false;
@@ -309,8 +311,9 @@ function placeExploreMessage(main) {
     document.body.appendChild(msg);
   }
 
-  const r = searchBarRect(main) || main.getBoundingClientRect();
-  const top = (searchBarRect(main) ? r.bottom + MESSAGE_GAP : r.top + 40) + window.scrollY;
+  const bar = searchBarRect(main);
+  const r = bar || main.getBoundingClientRect();
+  const top = (bar ? bar.bottom + MESSAGE_GAP : r.top + 40) + window.scrollY;
   msg.style.top = `${Math.round(top)}px`;
   msg.style.left = `${Math.round(r.left + window.scrollX)}px`;
   msg.style.width = `${Math.round(r.width)}px`;
@@ -452,7 +455,7 @@ function onFrozenScroll(e) {
 }
 
 function hideReelNavButtons() {
-  for (const el of document.querySelectorAll("[aria-label]")) {
+  for (const el of document.querySelectorAll('[aria-label*="reel" i]')) {
     // Only buttons that move between reels. Plain "Next" / "Go back" also page
     // through the photos in a carousel post, which should keep working.
     if (/\b(next|previous)\b.*\breel/i.test(el.getAttribute("aria-label"))) {
@@ -486,10 +489,9 @@ function start() {
   // first paint, so they never flash up while the script finds their blocks.
   if (!SETTINGS.debug) {
     const style = document.createElement("style");
-    style.textContent =
-      (SETTINGS.hideReelsNav ? 'a[href="/reels/"] { display: none !important; }\n' : "") +
+    style.textContent = FEED_CSS +
+      (SETTINGS.hideReelsNav ? 'a[href="/reels/"] { display: none !important; }' : "") +
       (SETTINGS.hideExplore ? `html.rp-ig-explore main :is(${CONTENT_LINK}) { display: none !important; }` : "");
-    style.textContent += "\n" + FEED_CSS;
     document.documentElement.appendChild(style);
   }
   const markPage = () => {
@@ -503,9 +505,9 @@ function start() {
   document.addEventListener("scroll", onFrozenScroll, true);
   // Freeze the reel scroller the moment a finger or wheel touches it, before
   // the first scroll, in case the 150ms scan hasn't caught it yet.
-  const freezeNow = () => freezeReelScrollers();
-  window.addEventListener("touchstart", freezeNow, { capture: true, passive: true });
-  window.addEventListener("wheel", freezeNow, { capture: true, passive: true });
+  for (const type of ["touchstart", "wheel"]) {
+    window.addEventListener(type, freezeReelScrollers, { capture: true, passive: true });
+  }
 
   // Instagram builds the page, and every post, after load. Feed posts are
   // checked straight away, before the browser draws them (see COLLAPSE);

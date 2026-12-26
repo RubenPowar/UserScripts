@@ -4,9 +4,9 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 
 | Script | Version | Runs on | What it does |
 | --- | --- | --- | --- |
-| [**rp·tunnel vision**](#rptunnel-vision) | 1.11 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
-| [**rp·instavision**](#rpinstavision) | 0.12 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
-| [**CamelButton**](#camelbutton) | 1.0 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
+| [**rp·tunnel vision**](#rptunnel-vision) | 1.12 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·instavision**](#rpinstavision) | 0.13 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
+| [**CamelButton**](#camelbutton) | 1.1 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
 
 ---
 
@@ -152,7 +152,7 @@ On a video page, "Focus, Ruben!" appears under the like and share row. On the ho
 
 **Separate desktop and mobile rule sets.** Desktop YouTube is built from `ytd-*` custom elements and mobile from `ytm-*`. The two share almost no selectors, so the script picks a rule set from the hostname.
 
-**Page detection by URL.** `getPageType()` classifies the page from `location.pathname` as `home`, `video`, `shorts`, `subscriptions`, `feed` or `other`. On mobile this is the only signal available, because the home page and the subscriptions feed have identical markup.
+**Page detection by URL.** `getPageType()` classifies the page from `location.pathname` as `home`, `video` or `other`. On mobile this is the only signal available, because the home page and the subscriptions feed have identical markup.
 
 **Navigation polling.** YouTube is a single-page app: moving between videos changes the URL without loading a new page. A 300ms interval watches `location.href` and re-applies the rules after each navigation. Earlier versions used a `MutationObserver` for this and missed navigations.
 
@@ -271,8 +271,7 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 1. **Reads the ASIN.** It takes the product's 10-character ASIN from the `/dp/XXXXXXXXXX` part of the URL.
 2. **Builds the link.** It points the button at `https://uk.camelcamelcamel.com/product/<ASIN>`.
 3. **Finds the price.** It works through a list of Amazon's price containers, newest layout first, and places the button after the first one it finds.
-4. **Waits for late pages.** Amazon builds parts of the page late, so if no price is found straight away, it retries every 500ms, up to ten times.
-5. **Follows variant changes.** Switching colour or size can change the ASIN without loading a new page. A `MutationObserver` notices the change and rebuilds the button for the new ASIN.
+4. **Keeps checking.** Every 500ms it makes sure there is a button and that it's for the product in the address. This covers prices that load late, switching colour or size, and Amazon redrawing the price.
 
 **Limitations**
 
@@ -293,7 +292,7 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 **Commit and push** after each change:
 
 ```bash
-git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.12: describe the change" && git push
+git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.13: describe the change" && git push
 ```
 
 This names the files rather than using `git add -A`, which would also add the `Claude outputs` folder.
@@ -303,6 +302,10 @@ This names the files rather than using `git add -A`, which would also add the `C
 ## Version history
 
 ### rp·tunnel vision
+
+#### 1.12 · 26 December 2026
+
+- Code cleanup, with no intended change in behaviour. "Focus, Ruben!" on mobile is now drawn with CSS instead of being added by JavaScript, and rules update as soon as a page change is noticed.
 
 #### 1.11 · 26 December 2026
 
@@ -396,6 +399,10 @@ What was worked out during 1.0:
 
 ### rp·instavision
 
+#### 0.13 · 26 December 2026
+
+- Code cleanup, with no intended change in behaviour. Labels are found in one pass over each post instead of six.
+
 #### 0.12 · 26 December 2026
 
 - Fixed the home feed throwing you back up the page in a loop. Scroll anchoring is now off on the home feed.
@@ -424,6 +431,11 @@ What was worked out during 1.0:
 - Went back to the normal home feed by default, because the Following feed has no stories.
 
 ### CamelButton
+
+#### 1.1 · 26 December 2026
+
+- Fixed the button sometimes linking to the previous product after switching colour or size before the price had loaded.
+- Replaced the retry timer and `MutationObserver` with one check every 500ms. The button also comes back if Amazon redraws the price.
 
 #### 1.0 · 12 September 2026
 
