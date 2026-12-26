@@ -4,7 +4,7 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 
 | Script | Version | Runs on | What it does |
 | --- | --- | --- | --- |
-| [**rp·tunnel vision**](#rptunnel-vision) | 1.13 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·tunnel vision**](#rptunnel-vision) | 1.17 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
 | [**rp·instavision**](#rpinstavision) | 0.14 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
 | [**CamelButton**](#camelbutton) | 1.2 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
 
@@ -140,11 +140,9 @@ On `m.youtube.com` every rule is scoped to the page it belongs on, using the URL
 
 On a video page, "Focus, Ruben!" appears under the like and share row. On the home page it sits below the top bar, with a background that follows the system light or dark appearance.
 
-**Scroll lock.** On a phone, the player is pinned to the top and the page scrolls underneath it. Once suggestions and comments are gone, there's nothing left to scroll to, and dragging would just slide the title behind the player. When the remaining content fits on one screen, the script pins the page at the top and locks scrolling. It releases the lock when the content no longer fits, for example in landscape. Vertical drags below the player are cancelled while the page is locked, because iPhones let a page bounce even with nothing to scroll.
+**Title stays put.** On a phone, the player is pinned to the top and the page scrolls underneath it. Once suggestions and comments are gone, there's nothing left to scroll to, and dragging up would just slide the title behind the player. When the remaining content fits on one screen, the script holds the page at the top and cancels upward drags below the player. It stops when the content no longer fits, for example in landscape. Downward drags are left to Safari, so its own pull to refresh works.
 
-**Pull to refresh.** Cancelling those drags also cancels Safari's own pull to refresh, so the script has its own. Pull down from below the video until the label says "Release to refresh", then let go. Pulling down on the video does nothing.
-
-**No drag to fullscreen.** YouTube enlarges the video when you drag on it vertically, and goes fullscreen past 100px. With `suggested` on, those drags are blocked. Taps, the progress bar and swiping out of fullscreen are left alone.
+**No drag to fullscreen.** Dragging on the video, or pulling down from below it, can send the video fullscreen, and breaks the layout if the video hasn't loaded. The script blocks both. Taps, progress bars and swiping out of fullscreen are left alone. It also works alongside the Vinegar extension, which swaps YouTube's player for Apple's.
 
 ### How it works
 
@@ -162,7 +160,7 @@ On a video page, "Focus, Ruben!" appears under the like and share row. On the ho
 
 **Filtering the side menu by name.** YouTube draws the menu as one flat list, and the Shorts entry has no link to match. `filterGuide()` reads each entry's label every 300ms and keeps only those in `GUIDE_KEEP`, plus links to channels.
 
-**Blocking drags on the player.** YouTube's fullscreen gesture is worked out from `touchmove`. The script listens on `window` in the capture phase and stops vertical moves before they reach YouTube, but lets `touchstart` and `touchend` through so taps still work.
+**Blocking drags.** Fullscreen gestures are worked out from `touchmove` and `touchend`. The script listens on `window` in the capture phase and keeps those from the rest of the page during a drag. Safari still sees the drag, so scrolling and pull to refresh work, and taps go through as normal.
 
 **Theatre mode and the fixed-panel layout.** In theatre mode, and in an experimental layout some accounts are served (`ytd-watch-flexy[using-fixed-panel]`), YouTube reserves room for a chat panel even when no chat is showing. It does this with an empty slot beside the player, padding on the row below it, and an invisible spacer element. The script removes each of these, but only when no real panel is open, so Ask and transcripts still get their space.
 
@@ -294,7 +292,7 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 **Commit and push** after each change:
 
 ```bash
-git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.14: describe the change" && git push
+git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.18: describe the change" && git push
 ```
 
 The `Claude outputs` folder is ignored by git.
@@ -304,6 +302,21 @@ The `Claude outputs` folder is ignored by git.
 ## Version history
 
 ### rp·tunnel vision
+
+#### 1.17 · 26 December 2026
+
+- Fixed pulling down from below the video going fullscreen, or breaking the layout when the video hadn't loaded. Earlier versions only blocked drags on the video itself.
+- Drags on the bottom strip of Apple's player are left alone, so its progress bar works with the Vinegar extension.
+- 1.16 was a temporary version with an on-screen log, used to find the cause.
+
+#### 1.15 · 26 December 2026
+
+- Fixed drags on the mobile player still going fullscreen. The script judged a drag by its first movement, so a finger that wobbled sideways first, or two fingers, got through. All moves on the player are now blocked except on the progress bar.
+- Dragging out of YouTube's own full-window player is recognised and left alone.
+
+#### 1.14 · 26 December 2026
+
+- Removed the script's own pull to refresh and gave Safari's back. The page is no longer locked with `overflow: hidden` and `overscroll-behavior: none`, and only upward drags below the player are cancelled.
 
 #### 1.13 · 26 December 2026
 

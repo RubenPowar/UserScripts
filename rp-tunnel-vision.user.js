@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·tunnel vision
 // @description  Block YouTube distractions (userscript port of the Safari extension)
-// @version      1.13
+// @version      1.17
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -221,12 +221,6 @@ function nudgePlayer() {
   window.dispatchEvent(new Event("resize"));
 }
 
-// Applied on every mobile page; see clampWatchScroll for what sets the class.
-const MOBILE_SCROLL_LOCK_CSS = `
-  .rp-tv-locked { overflow: hidden !important; overscroll-behavior: none !important; }
-  html.rp-tv-locked > body { overflow: hidden !important; }
-`;
-
 // "Focus, Ruben!" under the buttons on a video. Older layouts have the row of
 // buttons on its own, outside the metadata section.
 const MOBILE_VIDEO_MESSAGE_CSS = `
@@ -248,7 +242,7 @@ const MOBILE_HOME_MESSAGE_CSS = `
 `;
 
 function getMobileCSS(settings, pageType) {
-  let css = MOBILE_SCROLL_LOCK_CSS;
+  let css = "";
   if (pageType === "video") css += MOBILE_VIDEO_MESSAGE_CSS;
 
   if (settings.suggested) {
@@ -314,18 +308,14 @@ function getMobileCSS(settings, pageType) {
 // On the mobile watch page the player is pinned to the top and everything
 // below it scrolls underneath. That is right on an untouched video, where
 // there is a page of comments and suggestions to scroll through. With those
-// gone the only things left are the title, the action bar and the message,
-// and any leftover scroll range does nothing except slide the title out of
-// sight behind the player. The CSS above removes the reserved height that
-// causes most of it; this is the backstop. When what remains fits on one
-// screen the scroll container is pinned at the top and locked, and it is
-// released again the moment something taller appears (a description sheet, a
-// panel, a setting turned off).
-let lockedScroller = null;
+// gone, scrolling does nothing except slide the title out of sight behind the
+// player. The CSS above removes the reserved height that causes most of it.
+// For the rest, when what remains fits on one screen the page is held at the
+// top (holdAtTop) and upward drags are cancelled (see Drags below).
 
 // The last thing under the player worth keeping: the title, the row of buttons
 // below it, and the message. YouTube changed the elements in late 2026, so the
-// older one is the fallback. Without a match here there is no scroll lock.
+// older one is the fallback. Without a match here the page isn't held.
 function belowPlayerBlock() {
   return document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer") ||
          document.querySelector("ytm-slim-video-action-bar-renderer");
@@ -340,63 +330,50 @@ function findScroller() {
   return document.scrollingElement || document.documentElement;
 }
 
-function unlockScroller() {
-  if (!lockedScroller) return;
-  lockedScroller.classList.remove("rp-tv-locked");
-  lockedScroller = null;
-}
-
-function clampWatchScroll() {
+// Puts the page back to the top if everything worth keeping fits on screen.
+// Returns whether it does.
+function holdAtTop() {
   const last = belowPlayerBlock();
+  if (!last || getPageType() !== "video" || !(SETTINGS.suggested || SETTINGS.comments)) return false;
   // An open panel or sheet (description, chapters, share) brings back real
   // content and its own scrolling; stay out of the way.
-  if (getPageType() !== "video" || !(SETTINGS.suggested || SETTINGS.comments) ||
-      document.querySelector('[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ' +
-        "ytm-sheet-view-model, tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel")) {
-    unlockScroller();
-    return;
-  }
-  if (!last) return;
+  if (document.querySelector('[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"], ' +
+      "ytm-sheet-view-model, tp-yt-paper-dialog[opened], ytm-fullscreen-engagement-panel")) return false;
 
-  const scroller = lockedScroller || findScroller();
+  const scroller = findScroller();
   const contentBottom = last.getBoundingClientRect().bottom + scroller.scrollTop;
-  if (contentBottom <= 0 || contentBottom > window.innerHeight) {
-    unlockScroller();
-    return;
-  }
+  if (contentBottom <= 0 || contentBottom > window.innerHeight) return false;
   if (scroller.scrollTop > 0) scroller.scrollTop = 0;
-  scroller.classList.add("rp-tv-locked");
-  lockedScroller = scroller;
+  return true;
 }
 
 // ---- Drags on the mobile watch page ----------------------------------------
 //
-// On the player: YouTube enlarges the video as you drag up or down on it and
-// goes fullscreen past 100px. Its handler works that out from touchmove, so
-// vertical moves are stopped before they reach it. Touchstart and touchend
-// still get through, so taps, double-tap to skip and the fullscreen button
-// work, and drags that begin on the progress bar are left alone. Nothing is
-// blocked while in fullscreen, where the drag is how you get out.
+// Dragging can send the video fullscreen in two ways: a drag on the video in
+// YouTube's own player, and a pull down from below the video (seen on an iPhone
+// with the Vinegar extension, which swaps in Apple's player). If the video
+// hasn't loaded, fullscreen fails and the layout is left broken. Both work it out
+// from touchmove and touchend, so on a drag those are kept from everything
+// else on the page. Safari still sees them, so scrolling isn't affected.
+// Don't try to judge the direction first: a finger often wobbles sideways, and
+// that lets drags through.
 //
-// Below the player: iPhones let a page bounce when dragged even if there is
-// nothing to scroll, and overflow: hidden doesn't stop that. The player is
-// pinned and stays put while the title bounces up behind it. So while the page
-// is locked, vertical drags are cancelled. That also cancels Safari's own pull
-// to refresh, so pulling down is handled here instead.
+// On the player: moves are cancelled too. Left alone are taps, the progress
+// bar (in YouTube's player, or the bottom strip of Apple's), pinches, and
+// everything while in fullscreen, where a drag is how you get out.
 //
-// Sideways drags, pinches, and drags in a panel or anything else that scrolls
-// on its own are left alone.
+// Below the player: dragging up slides the title behind the pinned player, and
+// iPhones let the page bounce that way even with nothing to scroll. So while
+// the page is held at the top, upward drags are cancelled. Downward drags are
+// left to Safari, which uses them for pull to refresh. Don't lock the page with
+// overflow: hidden or overscroll-behavior: none; that turns it off. Drags in a
+// panel or anything else that scrolls on its own are left alone.
 const PLAYER = "#player-container-id, #movie_player, #player-control-overlay, .player-control-overlay";
 const SCRUBBER = '[role="slider"], input, yt-progress-bar, [class*="progress-bar" i], [class*="progressbar" i]';
 const PANEL = 'ytm-engagement-panel, ytm-sheet-view-model, ytm-menu, [role="dialog"]';
-const REFRESH_PULL = 90; // px to pull before letting go refreshes
-
-let drag = null;
-let refreshPill = null;
 
 function scrollsItself(target) {
   for (let el = target; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-    if (el === lockedScroller) return false;
     if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) return true;
   }
   return false;
@@ -405,71 +382,55 @@ function scrollsItself(target) {
 // iPhones have no fullscreen flag for YouTube's own full-window player, so
 // also treat a player that fills the screen as fullscreen.
 function isPlayerFullscreen() {
-  if (document.fullscreenElement || document.webkitFullscreenElement) return true;
+  if (document.fullscreenElement || document.webkitFullscreenElement ||
+      document.body.getAttribute("faux-fullscreen") === "true") return true;
   const player = document.querySelector("#player-container-id");
   return !!player && player.getBoundingClientRect().height > window.innerHeight * 0.9;
 }
 
-function showRefreshPill(pull) {
-  if (pull < 12) return hideRefreshPill();
-  if (!refreshPill) {
-    refreshPill = document.createElement("div");
-    refreshPill.className = "rp-tv-refresh";
-    refreshPill.style.cssText = "position:fixed;left:50%;z-index:3;pointer-events:none;" +
-      "padding:8px 14px;border-radius:18px;background:#272727;color:#f1f1f1;" +
-      "font:13px Roboto,sans-serif;white-space:nowrap;";
-    document.body.appendChild(refreshPill);
+const DRAG_MIN = 10;       // px moved before a touch counts as a drag, not a tap
+const CONTROLS_STRIP = 60; // px at the bottom of the video kept for Apple's progress bar
+
+// Whether a touch starting here is one whose drag should be kept from the page.
+function takesDrag(target, y) {
+  if (getPageType() !== "video" || !target.closest) return false;
+  if (!target.closest(PLAYER)) {
+    return !target.closest(PANEL) && !scrollsItself(target) && holdAtTop();
   }
-  const player = document.querySelector("#player-container-id");
-  const top = player ? Math.max(0, player.getBoundingClientRect().bottom) : 48;
-  refreshPill.textContent = pull >= REFRESH_PULL ? "Release to refresh" : "Pull to refresh";
-  refreshPill.style.top = `${Math.round(top + Math.min(pull, REFRESH_PULL) / 3)}px`;
-  refreshPill.style.opacity = String(Math.min(1, pull / REFRESH_PULL));
-  refreshPill.style.transform = "translateX(-50%)";
-}
-
-function hideRefreshPill() {
-  if (refreshPill) refreshPill.remove();
-  refreshPill = null;
-}
-
-function endDrag(refresh) {
-  const pulled = drag && drag.pull >= REFRESH_PULL;
-  drag = null;
-  hideRefreshPill();
-  if (refresh && pulled) location.reload();
+  const video = document.querySelector("video");
+  const onStrip = video && y > video.getBoundingClientRect().bottom - CONTROLS_STRIP;
+  return SETTINGS.suggested && !target.closest(SCRUBBER) && !isPlayerFullscreen() &&
+         !(onStrip && !target.closest("#player-control-overlay"));
 }
 
 if (isMobile) {
+  // Copy the numbers: iPhones update the same touch object as the finger moves.
+  let start = null;
+
   window.addEventListener("touchstart", e => {
-    endDrag(false); // a second finger cancels the pull
-    if (e.touches.length !== 1 || getPageType() !== "video" || !e.target.closest) return;
-    clampWatchScroll(); // so a drag right after a page change is covered too
-    const onPlayer = !!e.target.closest(PLAYER);
-    if (onPlayer && (!SETTINGS.suggested || isPlayerFullscreen() || e.target.closest(SCRUBBER))) return;
-    if (!onPlayer && (e.target.closest(PANEL) || scrollsItself(e.target))) return;
-    drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, onPlayer, vertical: null, pull: 0 };
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (e.touches.length > 1) return; // a second finger joining: keep the first one's start
+    start = takesDrag(e.target, y) ? { x, y, onPlayer: !!e.target.closest(PLAYER) } : null;
   }, { capture: true, passive: true });
 
   window.addEventListener("touchmove", e => {
-    if (!drag || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - drag.x;
-    const dy = e.touches[0].clientY - drag.y;
-    // The first movement decides: Safari commits to scrolling straight away.
-    if (drag.vertical === null && (dx || dy)) drag.vertical = Math.abs(dy) >= Math.abs(dx);
-    if (!drag.vertical) return;
-    if (drag.onPlayer) {
-      e.stopImmediatePropagation();
-      if (e.cancelable) e.preventDefault();
-    } else if (lockedScroller && e.cancelable) {
-      e.preventDefault();
-      drag.pull = dy;
-      showRefreshPill(dy);
-    }
+    if (!start) return;
+    e.stopImmediatePropagation();
+    if (e.touches.length > 1 || !e.cancelable) return;
+    const dx = e.touches[0].clientX - start.x;
+    const dy = e.touches[0].clientY - start.y;
+    if (start.onPlayer || (dy < 0 && -dy >= Math.abs(dx))) e.preventDefault();
   }, { capture: true, passive: false });
 
-  window.addEventListener("touchend", () => endDrag(true), { capture: true, passive: true });
-  window.addEventListener("touchcancel", () => endDrag(false), { capture: true, passive: true });
+  window.addEventListener("touchend", e => {
+    if (!start) return;
+    const { clientX, clientY } = e.changedTouches[0];
+    const dragged = Math.hypot(clientX - start.x, clientY - start.y) >= DRAG_MIN;
+    if (!e.touches.length) start = null;
+    // YouTube's own controls need the end of every touch, or a long press
+    // stays on. Without the moves they don't treat it as a drag.
+    if (dragged && !e.target.closest("#player-control-overlay")) e.stopImmediatePropagation();
+  }, { capture: true, passive: true });
 }
 
 let styleEl = null;
@@ -614,11 +575,10 @@ let lastUrl = location.href;
 setInterval(() => {
   if (location.href !== lastUrl) {
     lastUrl = location.href;
-    unlockScroller();
     applyRules();
   }
   if (isMobile) {
-    clampWatchScroll();
+    holdAtTop();
   } else {
     if (SETTINGS.suggested) filterGuide();
     watchSidebar();
