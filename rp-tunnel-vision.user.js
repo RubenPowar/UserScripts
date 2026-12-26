@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·tunnel vision
 // @description  Block YouTube distractions (userscript port of the Safari extension)
-// @version      1.12
+// @version      1.13
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -547,6 +547,69 @@ function filterGuide() {
   }
 }
 
+// ---- Warning when YouTube changes its layout --------------------------------
+//
+// When YouTube renames something, a rule stops matching and nothing says so.
+// This looks for the signs: a part the script relies on is missing, or things
+// it should have hidden are on screen.
+const THUMBNAILS = 'a[href*="/watch?v="]:has(img), a[href*="/shorts/"]:has(img)';
+// Places a video link is expected: descriptions, open panels, the player.
+const THUMBNAILS_OK_IN = "ytd-watch-metadata, ytd-engagement-panel-section-list-renderer, ytd-comments, " +
+  "ytd-miniplayer, ytm-engagement-panel, ytm-slim-video-metadata-section-renderer, " +
+  "#movie_player, #player-container-id";
+
+function layoutProblem() {
+  const page = getPageType();
+  if (page === "video" && SETTINGS.suggested) {
+    if (isMobile && !belowPlayerBlock()) return "can't find the title under the video";
+    if (!isMobile && !document.querySelector("ytd-watch-flexy #secondary-inner")) return "can't find the side column";
+  }
+  if ((page === "video" && SETTINGS.suggested) || (page === "home" && SETTINGS.homepage)) {
+    const showing = [...document.querySelectorAll(THUMBNAILS)]
+      .filter(a => a.offsetHeight > 0 && !a.closest(THUMBNAILS_OK_IN));
+    if (showing.length >= 4) return "suggested videos are showing";
+  }
+  if (!isMobile && SETTINGS.suggested) {
+    const labels = [...document.querySelectorAll(`ytd-guide-renderer :is(${GUIDE_CLICKABLE})`)].map(guideLabel);
+    if (labels.length > 3 && !labels.includes("home")) return "the side menu has changed";
+  }
+  return null;
+}
+
+// At most once a day, so a false alarm isn't a nuisance. Tap to dismiss.
+function warnLayoutChanged(problem) {
+  const today = new Date().toDateString();
+  try {
+    if (localStorage.getItem("rp-tv-warned") === today) return;
+    localStorage.setItem("rp-tv-warned", today);
+  } catch {} // storage can be blocked; show the note anyway
+  const note = document.createElement("div");
+  note.className = "rp-tv-warning";
+  note.textContent = `tunnel vision: ${problem}. The script may need updating.`;
+  note.style.cssText = "position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:99999;" +
+    "box-sizing:border-box;width:max-content;max-width:90vw;padding:10px 16px;border-radius:12px;" +
+    "background:#7a4b00;color:#fff;font:13px -apple-system,sans-serif;text-align:center;cursor:pointer;";
+  note.addEventListener("click", () => note.remove());
+  document.body.appendChild(note);
+}
+
+// A problem has to last three checks in a row on the same page, so a slow load
+// doesn't set it off.
+function watchLayout() {
+  let lastProblem = null;
+  let count = 0;
+  const timer = setInterval(() => {
+    if (document.hidden) return;
+    const problem = layoutProblem();
+    const key = problem && location.href + problem;
+    count = key && key === lastProblem ? count + 1 : 1;
+    lastProblem = key;
+    if (!problem || count < 3) return;
+    clearInterval(timer);
+    warnLayoutChanged(problem);
+  }, 5000);
+}
+
 let lastUrl = location.href;
 setInterval(() => {
   if (location.href !== lastUrl) {
@@ -581,4 +644,5 @@ function whenRootExists(fn) {
 whenRootExists(() => {
   observer.observe(document.documentElement, { childList: true, subtree: false });
   applyRules();
+  watchLayout();
 });

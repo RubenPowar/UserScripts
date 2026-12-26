@@ -4,9 +4,9 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 
 | Script | Version | Runs on | What it does |
 | --- | --- | --- | --- |
-| [**rp·tunnel vision**](#rptunnel-vision) | 1.12 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
-| [**rp·instavision**](#rpinstavision) | 0.13 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
-| [**CamelButton**](#camelbutton) | 1.1 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
+| [**rp·tunnel vision**](#rptunnel-vision) | 1.13 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·instavision**](#rpinstavision) | 0.14 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
+| [**CamelButton**](#camelbutton) | 1.2 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
 
 ---
 
@@ -166,9 +166,11 @@ On a video page, "Focus, Ruben!" appears under the like and share row. On the ho
 
 **Theatre mode and the fixed-panel layout.** In theatre mode, and in an experimental layout some accounts are served (`ytd-watch-flexy[using-fixed-panel]`), YouTube reserves room for a chat panel even when no chat is showing. It does this with an empty slot beside the player, padding on the row below it, and an invisible spacer element. The script removes each of these, but only when no real panel is open, so Ask and transcripts still get their space.
 
+**Warning when YouTube changes.** Every five seconds the script looks for signs that a rule has stopped matching: the title block or side column is missing, four or more suggested videos are showing on a video or home page, or the side menu has no Home entry. If a problem lasts three checks in a row, a note appears at the bottom of the page. It shows at most once a day; tap it to dismiss.
+
 ### Known limitations
 
-- **YouTube changes its markup.** Selectors are tied to YouTube's element names and attributes, and YouTube renames things and runs layout experiments that differ between accounts and browsers. When something reappears, a selector has stopped matching. See [Debugging a broken selector](#debugging-a-broken-selector).
+- **YouTube changes its markup.** Selectors are tied to YouTube's element names and attributes, and YouTube renames things and runs layout experiments that differ between accounts and browsers. When something reappears, a selector has stopped matching. The script shows a note when it notices (see below), but can't catch every change. See [Debugging a broken selector](#debugging-a-broken-selector).
 - **Some matches use English labels.** Share, Save, Create, Comments and Live chat are found by their `aria-label`, and side menu entries by their name. If YouTube is set to another language, the buttons will show, and side menu entries you want to keep may be hidden.
 - **Settings are fixed in the file.** There is no toggle in the browser. Change a setting by editing the constant and reloading.
 - **The fixed-panel layout fix is partly untested.** Opening Ask inside YouTube's experimental fixed-panel layout hasn't been checked. If the panel doesn't appear, the open-panel check in the `comments` rules is the place to look.
@@ -249,6 +251,8 @@ Settings are constants at the top of the file. Edit them and save; the change ap
 
 **Locking single reels.** In a reel view, any scrolling area that holds a video is frozen, and any scroll that gets through is put back.
 
+**Warning when Instagram changes.** If 30 posts go by on the home feed with no ad or suggestion hidden, or the feed's posts can't be found, a note appears at the bottom of the page. It shows at most once a day; tap it to dismiss. It is off when `followingFeed` is on, or when `hideAds` or `hideSuggested` is off.
+
 ### Known limitations
 
 - **English only.** With Instagram in another language, ads and suggestions won't be recognised.
@@ -262,21 +266,19 @@ Settings are constants at the top of the file. Edit them and save; the change ap
 
 `camelbutton.user.js`
 
-Adds a 🐪 button right after the price on Amazon product pages. Clicking it opens the product's price history on [CamelCamelCamel](https://uk.camelcamelcamel.com) in a new tab, so you can tell whether today's price is actually a good one before buying.
+Adds a 🐪 button right after the price on Amazon product pages. Clicking it opens the product's price history on [CamelCamelCamel](https://uk.camelcamelcamel.com) in a new tab, on the site for that Amazon country, so you can tell whether today's price is actually a good one before buying.
 
 **Supported sites:** amazon.co.uk, amazon.com, amazon.de, amazon.fr, amazon.es, amazon.it, amazon.ca, amazon.com.au.
 
 **How it works**
 
-1. **Reads the ASIN.** It takes the product's 10-character ASIN from the `/dp/XXXXXXXXXX` part of the URL.
-2. **Builds the link.** It points the button at `https://uk.camelcamelcamel.com/product/<ASIN>`.
+1. **Reads the ASIN.** It takes the product's 10-character ASIN from the URL, in any of the forms `/dp/`, `/gp/product/` or `/gp/aw/d/`.
+2. **Builds the link.** It points the button at `https://uk.camelcamelcamel.com/product/<ASIN>`, using the subdomain for the store you're on (none for amazon.com).
 3. **Finds the price.** It works through a list of Amazon's price containers, newest layout first, and places the button after the first one it finds.
 4. **Keeps checking.** Every 500ms it makes sure there is a button and that it's for the product in the address. This covers prices that load late, switching colour or size, and Amazon redrawing the price.
 
 **Limitations**
 
-- **The link always goes to the UK site.** On non-UK Amazon stores it still opens `uk.camelcamelcamel.com`, so the price history shown may not match the store you're on.
-- **Only `/dp/` pages are recognised.** Product pages whose URL uses another form, such as `/gp/product/`, get no button.
 - **It relies on Amazon's price selectors.** If Amazon changes its price markup, the button won't appear until the selector list is updated.
 
 ---
@@ -292,16 +294,20 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 **Commit and push** after each change:
 
 ```bash
-git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.13: describe the change" && git push
+git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.14: describe the change" && git push
 ```
 
-This names the files rather than using `git add -A`, which would also add the `Claude outputs` folder.
+The `Claude outputs` folder is ignored by git.
 
 ---
 
 ## Version history
 
 ### rp·tunnel vision
+
+#### 1.13 · 26 December 2026
+
+- Added a note that appears when YouTube's layout seems to have changed and a rule has stopped working.
 
 #### 1.12 · 26 December 2026
 
@@ -399,6 +405,10 @@ What was worked out during 1.0:
 
 ### rp·instavision
 
+#### 0.14 · 26 December 2026
+
+- Added a note that appears when ads and suggestions are no longer being recognised, or the feed's posts can't be found.
+
 #### 0.13 · 26 December 2026
 
 - Code cleanup, with no intended change in behaviour. Labels are found in one pass over each post instead of six.
@@ -431,6 +441,11 @@ What was worked out during 1.0:
 - Went back to the normal home feed by default, because the Following feed has no stories.
 
 ### CamelButton
+
+#### 1.2 · 26 December 2026
+
+- Links to the CamelCamelCamel site for the Amazon country you're on, instead of always the UK one.
+- Works on `/gp/product/` and `/gp/aw/d/` pages as well as `/dp/`.
 
 #### 1.1 · 26 December 2026
 

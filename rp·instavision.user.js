@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·instavision
 // @description  Instagram limited to the people you follow: their posts and stories, no ads, no suggestions, no Reels feed, Explore reduced to search
-// @version      0.13
+// @version      0.14
 // @match        *://www.instagram.com/*
 // @run-at       document-start
 // @inject-into  content
@@ -165,11 +165,16 @@ function checkFeedPosts() {
   for (const article of document.querySelectorAll("main article")) checkPost(article);
 }
 
+// For the layout warning: the posts let through, and whether any were hidden.
+const keptPosts = new Set();
+let hiddenAny = false;
+
 function checkPost(article) {
   if (article.dataset.rpHidden) return;
   const labels = findLabels(article);
 
   if (SETTINGS.hideAds && isAd(article, labels)) {
+    hiddenAny = true;
     hide(article, "sponsored post");
     return;
   }
@@ -180,9 +185,13 @@ function checkPost(article) {
   const header = article.querySelector("header");
   if (SUGGESTED_HEADINGS.some(h => labels.has(h)) ||
       (header ? findLabels(header) : labels).has("Follow")) {
+    hiddenAny = true;
     rememberPost(article);
     hide(article, "suggested, or from an account you don't follow");
+    return;
   }
+  const link = article.querySelector(CONTENT_LINK);
+  if (link) keptPosts.add(link.getAttribute("href"));
 }
 
 // ---- Suggestion blocks -------------------------------------------------------
@@ -465,6 +474,59 @@ function hideReelNavButtons() {
 }
 
 // ---------------------------------------------------------------------------
+// Warning when Instagram changes its layout
+// ---------------------------------------------------------------------------
+// When Instagram renames a label or an element, a rule stops matching and
+// nothing says so. Ads and suggestions make up about half the home feed, so a
+// long run of posts with none hidden means they are no longer recognised.
+
+const CLEAN_RUN = 30;
+
+function layoutProblem() {
+  if (!isFeedPage() || SETTINGS.followingFeed || !(SETTINGS.hideAds && SETTINGS.hideSuggested)) return null;
+  const main = document.querySelector("main");
+  if (main && main.scrollHeight > window.innerHeight * 2 && !main.querySelector("article")) {
+    return "can't find the posts in the feed";
+  }
+  if (!hiddenAny && keptPosts.size >= CLEAN_RUN) return `no ads or suggestions found in ${CLEAN_RUN} posts`;
+  return null;
+}
+
+// At most once a day, so a false alarm isn't a nuisance. Tap to dismiss.
+function warnLayoutChanged(problem) {
+  const today = new Date().toDateString();
+  try {
+    if (localStorage.getItem("rp-ig-warned") === today) return;
+    localStorage.setItem("rp-ig-warned", today);
+  } catch {} // storage can be blocked; show the note anyway
+  const note = document.createElement("div");
+  note.className = "rp-ig-warning";
+  note.textContent = `instavision: ${problem}. The script may need updating.`;
+  note.style.cssText = "position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:99999;" +
+    "box-sizing:border-box;width:max-content;max-width:90vw;padding:10px 16px;border-radius:12px;" +
+    "background:#7a4b00;color:#fff;font:13px -apple-system,sans-serif;text-align:center;cursor:pointer;";
+  note.addEventListener("click", () => note.remove());
+  document.body.appendChild(note);
+}
+
+// A problem has to last three checks in a row on the same page, so a slow load
+// doesn't set it off.
+function watchLayout() {
+  let lastProblem = null;
+  let count = 0;
+  const timer = setInterval(() => {
+    if (document.hidden) return;
+    const problem = layoutProblem();
+    const key = problem && location.href + problem;
+    count = key && key === lastProblem ? count + 1 : 1;
+    lastProblem = key;
+    if (!problem || count < 3) return;
+    clearInterval(timer);
+    warnLayoutChanged(problem);
+  }, 5000);
+}
+
+// ---------------------------------------------------------------------------
 // Driver
 // ---------------------------------------------------------------------------
 
@@ -529,6 +591,7 @@ function start() {
   }, 300);
 
   queueScan();
+  watchLayout();
 }
 
 // Entry point. Kept at the end of the file so every constant above exists

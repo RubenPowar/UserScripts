@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         CamelButton
-// @version      1.1
+// @version      1.2
 // @description  Adds a 🐪 button next to Amazon prices that opens the product on CamelCamelCamel
 // @author       Ruben
 // @match        *://*.amazon.co.uk/*
@@ -29,6 +29,10 @@
     '#corePriceDisplay_desktop_feature_div .a-price',
   ];
 
+  // CamelCamelCamel has a site per Amazon country: uk., de., fr. and so on.
+  const country = location.hostname.split('amazon.')[1];
+  const camel = { 'com': '', 'co.uk': 'uk.', 'com.au': 'au.' }[country] ?? `${country}.`;
+
   const style = document.createElement('style');
   style.textContent = `
     #ccc-camel-btn {
@@ -45,7 +49,7 @@
   // page when you pick another colour or size. So keep checking that there is
   // a button and that it's for the product now in the address.
   function update() {
-    const asin = location.pathname.match(/\/dp\/([A-Z0-9]{10})/)?.[1];
+    const asin = location.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})/)?.[1];
     let btn = document.getElementById('ccc-camel-btn');
     if (btn && btn.dataset.asin === asin) return;
     btn?.remove();
@@ -57,7 +61,7 @@
     btn = document.createElement('a');
     btn.id = 'ccc-camel-btn';
     btn.dataset.asin = asin;
-    btn.href = `https://uk.camelcamelcamel.com/product/${asin}`;
+    btn.href = `https://${camel}camelcamelcamel.com/product/${asin}`;
     btn.target = '_blank';
     btn.rel = 'noopener noreferrer';
     btn.title = 'View price history on CamelCamelCamel';
