@@ -4,7 +4,8 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 
 | Script | Version | Runs on | What it does |
 | --- | --- | --- | --- |
-| [**rp·tunnel vision**](#rptunnel-vision) | 1.8 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·tunnel vision**](#rptunnel-vision) | 1.11 | `www.youtube.com`, `m.youtube.com` | Strips YouTube down to search, the video and its description. Removes Shorts, comments, live chat, suggestions, the home feed and most of the chrome around the player. |
+| [**rp·instavision**](#rpinstavision) | 0.12 | `www.instagram.com` | Limits Instagram to the people you follow. Removes ads, suggested posts and the endless Reels feed, and reduces Explore to its search bar. |
 | [**CamelButton**](#camelbutton) | 1.0 | Amazon (UK, US, DE, FR, ES, IT, CA, AU) | Adds a 🐪 button next to the price on Amazon product pages that opens the product's price history on CamelCamelCamel. |
 
 ---
@@ -19,6 +20,11 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
   - [How it works](#how-it-works)
   - [Known limitations](#known-limitations)
   - [Debugging a broken selector](#debugging-a-broken-selector)
+- [rp·instavision](#rpinstavision)
+  - [Settings](#settings-1)
+  - [What it changes](#what-it-changes)
+  - [How it works](#how-it-works-1)
+  - [Known limitations](#known-limitations-1)
 - [CamelButton](#camelbutton)
 - [Working on these scripts](#working-on-these-scripts)
 - [Version history](#version-history)
@@ -32,8 +38,8 @@ Personal userscripts for Safari on macOS and iOS, run through the [Userscripts](
 1. Install **Userscripts** from the Mac App Store.
 2. Open the Userscripts app and set its scripts folder to this directory.
 3. In Safari, go to **Settings → Extensions** and enable **Userscripts**.
-4. Under the extension's website permissions, allow it on `youtube.com` and the Amazon domains you use, or on all websites.
-5. Reload any open YouTube or Amazon tabs.
+4. Under the extension's website permissions, allow it on `youtube.com`, `instagram.com` and the Amazon domains you use, or on all websites.
+5. Reload any open YouTube, Instagram or Amazon tabs.
 
 ### iOS and iPadOS
 
@@ -110,7 +116,7 @@ None of the settings affect the subscriptions feed, except that Shorts are remov
 | Sponsored sidebar panel | The ads panel YouTube opens in the sidebar in theatre mode. |
 | Action bar | Share, Save and the "⋯" menu are removed. Dislike is removed (YouTube exposes no dislike count), and the like button becomes a plain, non-interactive count. |
 | Top bar | Create and Notifications. |
-| Side menu | Trimmed to the You and Subscriptions sections. |
+| Side menu | Trimmed to Home, You (History, Playlists, Watch later and so on) and Subscriptions with your channels. Shorts, Movies & TV, Music, Live and More are hidden, and so is anything YouTube adds later. Shorts also goes from the slim icon rail. |
 
 When the right-hand column is left with nothing in it, it collapses to zero width and the player grows to take the space. It reappears the moment you open a panel such as Ask or the transcript.
 
@@ -134,7 +140,11 @@ On `m.youtube.com` every rule is scoped to the page it belongs on, using the URL
 
 On a video page, "Focus, Ruben!" appears under the like and share row. On the home page it sits below the top bar, with a background that follows the system light or dark appearance.
 
-**Scroll lock.** On a phone, the player is pinned to the top and the page scrolls underneath it. Once suggestions and comments are gone, there's nothing left to scroll to, and dragging would just slide the title behind the player. When the remaining content fits on one screen, the script pins the page at the top and locks scrolling. It releases the lock as soon as something taller appears, such as the description sheet, a panel, or a setting turned off.
+**Scroll lock.** On a phone, the player is pinned to the top and the page scrolls underneath it. Once suggestions and comments are gone, there's nothing left to scroll to, and dragging would just slide the title behind the player. When the remaining content fits on one screen, the script pins the page at the top and locks scrolling. It releases the lock when the content no longer fits, for example in landscape. Vertical drags below the player are cancelled while the page is locked, because iPhones let a page bounce even with nothing to scroll.
+
+**Pull to refresh.** Cancelling those drags also cancels Safari's own pull to refresh, so the script has its own. Pull down from below the video until the label says "Release to refresh", then let go. Pulling down on the video does nothing.
+
+**No drag to fullscreen.** YouTube enlarges the video when you drag on it vertically, and goes fullscreen past 100px. With `suggested` on, those drags are blocked. Taps, the progress bar and swiping out of fullscreen are left alone.
 
 ### How it works
 
@@ -150,12 +160,16 @@ On a video page, "Focus, Ruben!" appears under the like and share row. On the ho
 
 **Resizing the player.** The player sizes its video with JavaScript and only recalculates when the window resizes. `nudgePlayer()` watches three things: theatre mode, the chat slot and the sidebar. When any of them changes, it fires a `resize` event so the video grows into the space that was freed.
 
+**Filtering the side menu by name.** YouTube draws the menu as one flat list, and the Shorts entry has no link to match. `filterGuide()` reads each entry's label every 300ms and keeps only those in `GUIDE_KEEP`, plus links to channels.
+
+**Blocking drags on the player.** YouTube's fullscreen gesture is worked out from `touchmove`. The script listens on `window` in the capture phase and stops vertical moves before they reach YouTube, but lets `touchstart` and `touchend` through so taps still work.
+
 **Theatre mode and the fixed-panel layout.** In theatre mode, and in an experimental layout some accounts are served (`ytd-watch-flexy[using-fixed-panel]`), YouTube reserves room for a chat panel even when no chat is showing. It does this with an empty slot beside the player, padding on the row below it, and an invisible spacer element. The script removes each of these, but only when no real panel is open, so Ask and transcripts still get their space.
 
 ### Known limitations
 
 - **YouTube changes its markup.** Selectors are tied to YouTube's element names and attributes, and YouTube renames things and runs layout experiments that differ between accounts and browsers. When something reappears, a selector has stopped matching. See [Debugging a broken selector](#debugging-a-broken-selector).
-- **Some matches use English labels.** Share, Save, Create, Comments and Live chat are found by their `aria-label`. If YouTube is set to another language, those elements will show.
+- **Some matches use English labels.** Share, Save, Create, Comments and Live chat are found by their `aria-label`, and side menu entries by their name. If YouTube is set to another language, the buttons will show, and side menu entries you want to keep may be hidden.
 - **Settings are fixed in the file.** There is no toggle in the browser. Change a setting by editing the constant and reloading.
 - **The fixed-panel layout fix is partly untested.** Opening Ask inside YouTube's experimental fixed-panel layout hasn't been checked. If the panel doesn't appear, the open-panel check in the `comments` rules is the place to look.
 
@@ -180,6 +194,67 @@ It copies the list to the clipboard. Some notes from past debugging:
 - **Detach the inspector into its own window** before measuring layout. When it's docked, the page gets a shorter window and YouTube changes its layout to suit.
 - **Safari only allows `copy()` while the console is evaluating.** Inside a `setTimeout` it silently does nothing. Store the result in a variable such as `window.__rp` instead, then run `copy(window.__rp)` separately.
 - **Check the attributes on `ytd-watch-flexy`.** YouTube switches layouts by setting attributes on it, such as `theater`, `fixed-panels` and `using-fixed-panel`, and most layout bugs trace back to one of them.
+
+---
+
+## rp·instavision
+
+`rp·instavision.user.js`
+
+Instagram mixes posts from people you follow with ads, suggestions and an endless stream of Reels. This script keeps the first and removes the rest.
+
+What stays:
+
+- Stories
+- Posts from accounts you follow
+- Messages, including posts and reels people send you
+- Notifications and profiles
+- Search
+
+It runs on Instagram's website only. It can't change the Instagram app, and it doesn't run if you open Instagram from a Home Screen icon as a web app, because Safari extensions don't run there.
+
+### Settings
+
+Settings are constants at the top of the file. Edit them and save; the change applies on the next page load.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `followingFeed` | `false` | Opens Instagram's chronological Following feed instead of the normal home feed. Instagram shows no stories there. |
+| `hideAds` | `true` | Hides ads in the feed. |
+| `hideSuggested` | `true` | Hides posts from accounts you don't follow, suggested accounts and suggested carousels. |
+| `noReelsFeed` | `true` | Sends the Reels tab to the home page. A post or reel opened on its own can't be scrolled on to the next one. |
+| `inlineVideo` | `true` | Tapping a video in the feed pauses or plays it instead of opening the Reels viewer. |
+| `hideReelsNav` | `true` | Hides the Reels link in the side menu and bottom bar. |
+| `hideExplore` | `true` | Reduces the Explore page to its search bar, with "Focus, Ruben!" underneath. |
+| `debug` | `false` | Outlines in red what would be hidden, instead of hiding it. |
+
+### What it changes
+
+| Page | Change |
+| --- | --- |
+| Home | Ads and suggestions are hidden. Stories and posts from people you follow stay. |
+| Reels | `/reels/` goes to the home page. |
+| A single post or reel | Opens normally, but scrolling and the next and previous reel buttons are blocked. Swiping through the photos in a post still works. |
+| Explore | Only the search bar and search results are shown. |
+
+### How it works
+
+**Matching without class names.** Instagram's class names are generated and change with each release. The script matches on URLs, link targets and visible English labels such as "Ad", "Follow" and "Suggested for you".
+
+**Collapsing posts instead of removing them.** The home feed only keeps a handful of posts on the page and uses padding in place of the rest, sized from each post's measured height. A post hidden with `display: none` keeps its old height in that sum and leaves blank scrolling behind. Hidden posts are collapsed to an invisible 1px instead, so Instagram measures them again.
+
+**Hiding posts before they are drawn.** Instagram throws posts away as they scroll off and rebuilds them when you return. New posts are checked as soon as they're added. Suggested posts already hidden are also collapsed by a style rule matching their link (`rememberPost`), so they never come back at full height.
+
+**Scroll anchoring is off on the home feed.** Browsers adjust the scroll position when content above changes size. Combined with Instagram swapping posts in and out, that threw the page back up in a loop.
+
+**Locking single reels.** In a reel view, any scrolling area that holds a video is frozen, and any scroll that gets through is put back.
+
+### Known limitations
+
+- **English only.** With Instagram in another language, ads and suggestions won't be recognised.
+- **Labels change.** Instagram renamed "Sponsored" to "Ad" in late 2026, and ads showed until the script was updated. If something reappears, set `debug` to `true` and check what gets outlined.
+- **The scrollbar still shifts a little.** Instagram assumes 800px for each post it hasn't loaded yet.
+- **Fast scrolling can pause at the bottom.** Much of each batch may be hidden, so you may wait briefly for the next one.
 
 ---
 
@@ -218,14 +293,34 @@ Adds a 🐪 button right after the price on Amazon product pages. Clicking it op
 **Commit and push** after each change:
 
 ```bash
-git add -A && git commit -m "rp-tunnel-vision 1.9: describe the change" && git push
+git add *.user.js README.md && git commit -m "rp-tunnel-vision 1.12: describe the change" && git push
 ```
+
+This names the files rather than using `git add -A`, which would also add the `Claude outputs` folder.
 
 ---
 
 ## Version history
 
 ### rp·tunnel vision
+
+#### 1.11 · 26 December 2026
+
+- On mobile, blocked the vertical drag on the player that enlarges the video and goes fullscreen.
+- Added pull to refresh below the player on mobile. It replaces Safari's own, which stopped working when 1.10 blocked the page bounce.
+
+#### 1.10 · 26 December 2026
+
+- Fixed the title sliding behind the player on mobile. YouTube had replaced `ytm-slim-video-action-bar-renderer`, which the scroll lock measured from, so the lock and the "Focus, Ruben!" message had silently stopped. Both layouts are now supported.
+- Cancelled vertical drags while the page is locked, to stop the iPhone page bounce.
+- Hid the new container for suggestions under the video (`.related-items-container`) and the empty comments section.
+- The script now waits for the page to have an `<html>` element before starting, which avoids a possible crash.
+
+#### 1.9 · 15 December 2026
+
+- Updated the desktop side menu for YouTube's new layout, a flat list instead of sections. Hid Shorts, Movies & TV, Music, Live and More.
+- Entries are now kept by name, so anything YouTube adds later is hidden by default.
+- Hid Shorts in the slim icon rail.
 
 #### 1.8 · 7 October 2026
 
@@ -298,6 +393,35 @@ What was worked out during 1.0:
 - **Infinite scroll kept.** Hiding YouTube's "load more" trigger had stopped feeds from loading further.
 - **End screen hidden on desktop.** The suggestions shown over the player when a video finishes.
 - **Renamed** from YT Focus to **rp·tunnel vision**.
+
+### rp·instavision
+
+#### 0.12 · 26 December 2026
+
+- Fixed the home feed throwing you back up the page in a loop. Scroll anchoring is now off on the home feed.
+- Hidden posts no longer come back at full height for a moment when Instagram rebuilds them.
+- Ads are recognised by their new "Ad" label as well as "Sponsored".
+
+#### 0.11 · 23 November 2026
+
+- Reels opened from Messages can no longer be scrolled on to the next one. They can open as a pop-up that keeps the chat's address, which the earlier lock didn't recognise.
+- Scrolling areas that hold a reel are now frozen, as well as blocking the gestures.
+
+#### 0.10 · November 2026
+
+- Hidden posts on the home feed collapse to 1px instead of using `display: none`, which left long blank stretches.
+
+#### 0.1 to 0.9 · November 2026
+
+> Grouped together because the individual version notes weren't kept.
+
+- First versions: follows-only feed, no ads, no Reels feed or Reels link, and Explore reduced to the search bar.
+- Tapping a feed video pauses or plays it. This replaced opening it in the Reels viewer.
+- Removed a redirect on reel links that caused a reload loop.
+- Placed "Focus, Ruben!" directly under the Explore search bar and stopped it appearing twice.
+- Shared posts and reels open from Messages, without scrolling.
+- Fixed the notifications page being hidden.
+- Went back to the normal home feed by default, because the Following feed has no stories.
 
 ### CamelButton
 
