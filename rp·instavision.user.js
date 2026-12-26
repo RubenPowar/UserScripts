@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·instavision
-// @description  Instagram limited to the people you follow: chronological feed, no ads, no suggestions, no Reels feed, Explore reduced to search
-// @version      0.5
+// @description  Instagram limited to the people you follow: their posts and stories, no ads, no suggestions, no Reels feed, Explore reduced to search
+// @version      0.12
 // @match        *://www.instagram.com/*
 // @run-at       document-start
 // @inject-into  content
@@ -10,7 +10,8 @@
 
 // Settings. Edit and save; the change applies on the next load.
 const SETTINGS = {
-  followingFeed: true,  // home opens the chronological Following feed
+  followingFeed: false, // true: home opens the chronological Following feed instead
+                        // (posts in time order, but Instagram shows no stories there)
   hideAds: true,        // sponsored posts in the feed
   hideSuggested: true,  // suggested posts, and suggested-account blocks
   noReelsFeed: true,    // no endless Reels scroller; a reel someone sends you opens on its own
@@ -24,7 +25,7 @@ const FOLLOWING_URL = "/?variant=following";
 
 // Instagram's class names are generated and change with every release, so
 // nothing here relies on them. Matching is by URL, link targets and the
-// visible English labels ("Sponsored", "Follow", "Suggested for you").
+// visible English labels ("Ad", "Sponsored", "Follow", "Suggested for you").
 
 // ---------------------------------------------------------------------------
 // Redirects. Run before the page draws, and again on every navigation.
@@ -57,12 +58,65 @@ function redirectIfNeeded() {
 // Hiding
 // ---------------------------------------------------------------------------
 
+// The home feed is a virtual list: only a handful of posts exist on the page
+// at a time, and padding above and below stands in for the rest, sized from
+// each post's measured height. A post taken out with display:none after it
+// was measured keeps its old height in that model, so the list goes on
+// reserving space for it and you scroll through blank screens to reach the
+// next post (measured on the live feed: 13,000px of scrolling with nothing
+// new appearing). Collapsing the post to an invisible 1px instead makes
+// Instagram re-measure it and shrink the list.
+//
+// Two things have to hold for that to scroll smoothly (both measured on the
+// live feed, where breaking them threw the page back about 700px every time
+// it got near 2,400px, for ever):
+//
+// 1. The browser's scroll anchoring is off on the feed (FEED_CSS). Anchoring
+//    moves the scroll position when content above changes size. As Instagram
+//    swaps posts for padding it can move the page back up, Instagram then
+//    swaps them back in, and you never get past that point.
+// 2. A hidden post never reappears at full height. Instagram throws posts
+//    away as they scroll off and builds them again when you return, so posts
+//    are checked the moment they are added, before the page is drawn, and the
+//    ones already judged are also collapsed by a style rule (rememberPost)
+//    that applies before Instagram can measure them.
+const COLLAPSE = [["height", "1px"], ["min-height", "0"], ["max-height", "1px"],
+  ["overflow", "hidden"], ["visibility", "hidden"], ["margin", "0"],
+  ["padding", "0"], ["border", "0"]];
+
+const COLLAPSE_CSS = COLLAPSE.map(([prop, value]) => `${prop}: ${value} !important;`).join(" ");
+const FEED_CSS = "html.rp-ig-feed, html.rp-ig-feed body, html.rp-ig-feed main { overflow-anchor: none !important; }";
+
+// Style rules for posts already hidden, by the post's own link, newest last.
+const MAX_REMEMBERED = 300;
+const remembered = new Set();
+let rememberedStyle = null;
+
+function rememberPost(article) {
+  const link = article.querySelector(CONTENT_LINK);
+  const id = link && (link.getAttribute("href").match(/\/(?:p|reels?)\/([A-Za-z0-9_-]+)/) || [])[1];
+  if (!id || remembered.has(id) || SETTINGS.debug) return; // ads often have no link of their own
+  if (!rememberedStyle) {
+    rememberedStyle = document.createElement("style");
+    document.documentElement.appendChild(rememberedStyle);
+  }
+  remembered.add(id);
+  const sheet = rememberedStyle.sheet;
+  sheet.insertRule(`html.rp-ig-feed main article:has(a[href*="/${id}/"]) { ${COLLAPSE_CSS} }`, sheet.cssRules.length);
+  if (remembered.size > MAX_REMEMBERED) {
+    remembered.delete(remembered.values().next().value);
+    sheet.deleteRule(0);
+  }
+}
+
 function hide(el, reason) {
   if (!el || el.dataset.rpHidden) return;
   el.dataset.rpHidden = reason;
   if (SETTINGS.debug) {
     el.style.setProperty("outline", "3px solid red", "important");
     el.title = "rp·instavision would hide: " + reason;
+  } else if (isFeedPage() && el.closest("main")) {
+    for (const [prop, value] of COLLAPSE) el.style.setProperty(prop, value, "important");
   } else {
     el.style.setProperty("display", "none", "important");
   }
@@ -89,18 +143,33 @@ function leavesWithText(root, text) {
 
 // ---- Feed posts -------------------------------------------------------------
 
+// Ads carry an "Ad" label by the account name ("Sponsored" until late 2026).
+// "Ad" is short enough to turn up as a whole caption or comment on an ordinary
+// post, so it only counts when the post has no link of its own, as ads don't.
+function isAd(article) {
+  return leavesWithText(article, "Sponsored").length > 0 ||
+         (leavesWithText(article, "Ad").length > 0 && !article.querySelector(CONTENT_LINK));
+}
+
+// Only on the home feed. A post someone sends you is often from an account
+// you don't follow, so it has a Follow button, and would otherwise be taken
+// for a suggested post and hidden.
+function checkFeedPosts() {
+  if (!(SETTINGS.hideAds || SETTINGS.hideSuggested) || !isFeedPage()) return;
+  for (const article of document.querySelectorAll("main article")) checkPost(article);
+}
+
 function checkPost(article) {
   if (article.dataset.rpHidden) return;
 
-  // Ads carry a "Sponsored" label under the account name.
-  if (SETTINGS.hideAds && leavesWithText(article, "Sponsored").length) {
+  if (SETTINGS.hideAds && isAd(article)) {
     hide(article, "sponsored post");
     return;
   }
 
   if (SETTINGS.hideSuggested) {
-    if (leavesWithText(article, "Suggested for you").length ||
-        leavesWithText(article, "Suggested posts").length) {
+    if (SUGGESTED_HEADINGS.some(h => leavesWithText(article, h).length)) {
+      rememberPost(article);
       hide(article, "suggested post");
       return;
     }
@@ -108,29 +177,46 @@ function checkPost(article) {
     // name. One that does is from someone you don't follow.
     const header = article.querySelector("header") || article;
     if (leavesWithText(header, "Follow").length) {
+      rememberPost(article);
       hide(article, "post from an account you don't follow");
     }
   }
 }
 
-// ---- Suggested-account blocks ------------------------------------------------
-// The "Suggested for you" list in the right-hand column and the carousels of
-// accounts dropped into the feed. Walk up from the heading to the smallest
-// block that also holds the list, without ever taking in a post or the feed.
+// ---- Suggestion blocks -------------------------------------------------------
+// "Suggested for you" lists of accounts (right-hand column, feed carousels)
+// and "Suggested reels" / "Suggested posts" carousels in the main feed. Walk
+// up from the heading to the smallest block that also holds what the heading
+// introduces: the "See all" link (to /explore/people/) for accounts, or links
+// to posts or reels for a carousel.
+//
+// Fails safe: if that isn't found close by, or the block it reaches holds any
+// notification, nothing is hidden. An earlier version also stopped at "two
+// Follow buttons" and hid whatever it reached regardless; on the
+// notifications page every "started following you" row has a Follow button,
+// so it took the whole notifications list with it.
 
-function hideSuggestedAccounts() {
-  for (const heading of leavesWithText(document.body, "Suggested for you")) {
-    if (heading.closest("article") || heading.closest("[data-rp-hidden]")) continue;
-    let box = heading;
-    for (let i = 0; i < 8 && box.parentElement; i++) {
-      const parent = box.parentElement;
-      if (parent === document.body || parent.tagName === "MAIN" ||
-          parent.querySelector("article")) break;
-      box = parent;
-      if (box.querySelector('a[href*="/explore/people"]') ||
-          leavesWithText(box, "Follow").length >= 2) break;
+const SUGGESTED_HEADINGS = ["Suggested for you", "Suggested reels", "Suggested posts"];
+const NOTIFICATION_TEXT = /started following|liked your|commented|mentioned you|replied to|requested to follow|tagged you/i;
+
+function hideSuggestedBlocks() {
+  for (const text of SUGGESTED_HEADINGS) {
+    const target = text === "Suggested for you" ? 'a[href*="/explore/people"]' : CONTENT_LINK;
+    for (const heading of leavesWithText(document.body, text)) {
+      if (heading.closest("article") || heading.closest("[data-rp-hidden]")) continue;
+      let box = heading;
+      let found = false;
+      for (let i = 0; i < 6 && box.parentElement; i++) {
+        const parent = box.parentElement;
+        if (parent === document.body || parent.tagName === "MAIN" ||
+            parent.matches('[role="dialog"]') ||
+            parent.querySelector("article, main")) break;
+        box = parent;
+        if (box.querySelector(target)) { found = true; break; }
+      }
+      if (!found || NOTIFICATION_TEXT.test(box.textContent)) continue;
+      hide(box, text.toLowerCase());
     }
-    hide(box, "suggested accounts");
   }
 }
 
@@ -277,21 +363,40 @@ function onFeedClick(e) {
 }
 
 // ---------------------------------------------------------------------------
-// A reel opened on its own page: no scrolling on to the next one
+// A post or reel opened on its own: viewable, but no scrolling on
 // ---------------------------------------------------------------------------
-// A reel someone sends you opens at /reels/<id>/, inside the same scroller
-// as the Reels tab. Block the wheel, swipes and arrow keys there, and hide
-// the up and down buttons, so it shows that one reel and stops.
+// A post or reel someone sends you opens at /p/<id>/, /reel/<id>/ or
+// /reels/<id>/, usually as a pop-up over Messages. The reel version sits in
+// the same scroller as the Reels tab. Block the wheel, swipes and up/down
+// keys there, and hide the next/previous reel buttons, so it shows that one
+// thing and stops. Left and right (photos in a carousel) still work.
 
 function isReelPage() {
   return /^\/reels?\/[A-Za-z0-9_-]+\/?$/.test(location.pathname);
+}
+
+// A reel opened from Messages can show as a full-screen pop-up that has no
+// <article> and keeps the /direct/ URL, so look for a video in a pop-up too.
+function isReelView() {
+  return isReelPage() || !!document.querySelector('[role="dialog"] video');
+}
+
+function isSingleView() {
+  return isReelView() || /^\/p\/[A-Za-z0-9_-]+\/?$/.test(location.pathname) ||
+         !!document.querySelector('[role="dialog"] article');
+}
+
+// The home feed, where suggested posts and ads are mixed in. Everywhere else
+// a post is one you went to on purpose (a profile, or something sent to you).
+function isFeedPage() {
+  return location.pathname === "/";
 }
 
 const REEL_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "j", "k"]);
 
 function lockReelScroll() {
   const block = e => {
-    if (SETTINGS.noReelsFeed && isReelPage()) {
+    if (SETTINGS.noReelsFeed && isSingleView()) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -304,9 +409,53 @@ function lockReelScroll() {
   }, { capture: true });
 }
 
+// Blocking gestures isn't always enough: swipe momentum, scroll snapping or
+// Instagram's own code can still move the reel scroller. So in a reel view,
+// freeze every scrollable box that holds a video where it is, and put back
+// any scroll that gets through. Boxes without a video (comments) are left be.
+const frozenScrollers = new Map(); // element -> scrollTop when frozen
+
+function isScrollable(el) {
+  if (el.scrollHeight <= el.clientHeight + 1) return false;
+  if (el === document.scrollingElement) return true;
+  return /(auto|scroll)/.test(getComputedStyle(el).overflowY);
+}
+
+function freezeReelScrollers() {
+  if (!(SETTINGS.noReelsFeed && isReelView())) return unfreezeReelScrollers();
+  const videos = document.querySelectorAll(isReelPage() ? "video" : '[role="dialog"] video');
+  for (const video of videos) {
+    const dialog = video.closest('[role="dialog"]');
+    for (let el = video.parentElement; el; el = el.parentElement) {
+      if (dialog && !dialog.contains(el)) break;
+      if (frozenScrollers.has(el) || !isScrollable(el)) continue;
+      frozenScrollers.set(el, el.scrollTop);
+      el.style.setProperty("overflow-y", "hidden", "important");
+      el.style.setProperty("overscroll-behavior", "none", "important");
+    }
+  }
+  for (const [el] of frozenScrollers) if (!el.isConnected) frozenScrollers.delete(el);
+}
+
+function unfreezeReelScrollers() {
+  for (const [el] of frozenScrollers) {
+    el.style.removeProperty("overflow-y");
+    el.style.removeProperty("overscroll-behavior");
+  }
+  frozenScrollers.clear();
+}
+
+function onFrozenScroll(e) {
+  const el = e.target === document ? document.scrollingElement : e.target;
+  const top = frozenScrollers.get(el);
+  if (top !== undefined && el.scrollTop !== top) el.scrollTop = top;
+}
+
 function hideReelNavButtons() {
   for (const el of document.querySelectorAll("[aria-label]")) {
-    if (/^(go to |navigate to )?(next|previous)\b/i.test(el.getAttribute("aria-label"))) {
+    // Only buttons that move between reels. Plain "Next" / "Go back" also page
+    // through the photos in a carousel post, which should keep working.
+    if (/\b(next|previous)\b.*\breel/i.test(el.getAttribute("aria-label"))) {
       hide(el.closest("button, [role='button']") || el, "next / previous reel button");
     }
   }
@@ -318,12 +467,11 @@ function hideReelNavButtons() {
 
 function scan() {
   if (SETTINGS.hideReelsNav) hideReelsLinks();
-  if (SETTINGS.hideAds || SETTINGS.hideSuggested) {
-    document.querySelectorAll("article").forEach(checkPost);
-  }
-  if (SETTINGS.hideSuggested) hideSuggestedAccounts();
+  checkFeedPosts();
+  if (SETTINGS.hideSuggested) hideSuggestedBlocks();
   if (SETTINGS.hideExplore && isExplorePage()) hideExploreGrid();
-  if (SETTINGS.noReelsFeed && isReelPage()) hideReelNavButtons();
+  if (SETTINGS.noReelsFeed && isSingleView()) hideReelNavButtons();
+  freezeReelScrollers();
 }
 
 let scanQueued = false;
@@ -334,7 +482,6 @@ function queueScan() {
 }
 
 function start() {
-  // Hide the Reels link before first paint, so it never flashes up.
   // Hide the Reels link, and every post and reel tile on Explore, before
   // first paint, so they never flash up while the script finds their blocks.
   if (!SETTINGS.debug) {
@@ -342,16 +489,28 @@ function start() {
     style.textContent =
       (SETTINGS.hideReelsNav ? 'a[href="/reels/"] { display: none !important; }\n' : "") +
       (SETTINGS.hideExplore ? `html.rp-ig-explore main :is(${CONTENT_LINK}) { display: none !important; }` : "");
+    style.textContent += "\n" + FEED_CSS;
     document.documentElement.appendChild(style);
   }
-  const markPage = () => document.documentElement.classList.toggle("rp-ig-explore", isExplorePage());
+  const markPage = () => {
+    document.documentElement.classList.toggle("rp-ig-explore", isExplorePage());
+    document.documentElement.classList.toggle("rp-ig-feed", isFeedPage());
+  };
   markPage();
 
   window.addEventListener("click", onFeedClick, true);
   lockReelScroll();
+  document.addEventListener("scroll", onFrozenScroll, true);
+  // Freeze the reel scroller the moment a finger or wheel touches it, before
+  // the first scroll, in case the 150ms scan hasn't caught it yet.
+  const freezeNow = () => freezeReelScrollers();
+  window.addEventListener("touchstart", freezeNow, { capture: true, passive: true });
+  window.addEventListener("wheel", freezeNow, { capture: true, passive: true });
 
-  // Instagram builds the page, and every post, after load.
-  new MutationObserver(queueScan).observe(document.documentElement, {
+  // Instagram builds the page, and every post, after load. Feed posts are
+  // checked straight away, before the browser draws them (see COLLAPSE);
+  // everything else can wait for the batched scan.
+  new MutationObserver(() => { checkFeedPosts(); queueScan(); }).observe(document.documentElement, {
     childList: true, subtree: true
   });
 

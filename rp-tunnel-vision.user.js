@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rp·tunnel vision
 // @description  Block YouTube distractions (userscript port of the Safari extension)
-// @version      1.8
+// @version      1.11
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @run-at       document-start
@@ -156,7 +156,8 @@ const DESKTOP_RULES = {
        which are the two with a clickable header entry. */
     #sections.ytd-guide-renderer > ytd-guide-section-renderer:not(:has(#header ytd-guide-entry-renderer)),
     #sections.ytd-guide-renderer > ytd-guide-signin-promo-renderer,
-    #footer.ytd-guide-renderer { display: none !important; }
+    #footer.ytd-guide-renderer,
+    .rp-tv-guide-hidden { display: none !important; }
   `,
   homepage: `
     ytd-browse[page-subtype="home"] ytd-rich-grid-renderer,
@@ -245,6 +246,7 @@ function getMobileCSS(settings, pageType) {
  
   if (settings.comments && pageType === "video") {
     css += `
+      ytm-item-section-renderer:has(yt-video-metadata-carousel-view-model),
       yt-comment-input-box-carousel-item-view-model,
       yt-carousel-item-view-model,
       yt-carousel-title-view-model,
@@ -255,6 +257,8 @@ function getMobileCSS(settings, pageType) {
  
   if (settings.suggested && pageType === "video") {
     css += `
+      /* Newer layout: one box holds everything suggested under the video. */
+      ytm-watch .related-items-container,
       ytm-item-section-renderer:has(ytm-video-with-context-renderer),
       ytm-video-with-context-renderer,
       ytm-related-chip-cloud-renderer { display: none !important; }
@@ -302,10 +306,18 @@ function getMobileCSS(settings, pageType) {
 // released again the moment something taller appears (a description sheet, a
 // panel, a setting turned off).
 let lockedScroller = null;
+
+// The last thing under the player worth keeping: the row of buttons below the
+// title. YouTube replaced the first element with the second in late 2026
+// (yt-compactify-video-action-bar-view-model, inside this section). Without a
+// match here there is no scroll lock and no message, so keep both.
+function belowPlayerBlock() {
+  return document.querySelector("ytm-slim-video-action-bar-renderer") ||
+         document.querySelector("ytm-watch ytm-slim-video-metadata-section-renderer");
+}
  
 function findScroller() {
-  const anchor = document.querySelector("ytm-slim-video-action-bar-renderer") ||
-                 document.querySelector("ytm-watch");
+  const anchor = belowPlayerBlock() || document.querySelector("ytm-watch");
   for (let el = anchor; el && el !== document.documentElement; el = el.parentElement) {
     const oy = getComputedStyle(el).overflowY;
     if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 1) return el;
@@ -336,8 +348,7 @@ function clampWatchScroll() {
  
   // The message is injected immediately after the action bar, so it is the
   // last thing on the page that is meant to be visible.
-  const last = document.querySelector(".rp-tv-message") ||
-               document.querySelector("ytm-slim-video-action-bar-renderer");
+  const last = document.querySelector(".rp-tv-message") || belowPlayerBlock();
   if (!last) return;
  
   const scroller = lockedScroller || findScroller();
@@ -360,6 +371,109 @@ function clampWatchScroll() {
   }
 }
  
+// ---- Drags on the mobile watch page ----------------------------------------
+//
+// On the player: YouTube enlarges the video as you drag up or down on it and
+// goes fullscreen past 100px. Its handler works that out from touchmove, so
+// vertical moves are stopped before they reach it. Touchstart and touchend
+// still get through, so taps, double-tap to skip and the fullscreen button
+// work, and drags that begin on the progress bar are left alone. Nothing is
+// blocked while in fullscreen, where the drag is how you get out.
+//
+// Below the player: iPhones let a page bounce when dragged even if there is
+// nothing to scroll, and overflow: hidden doesn't stop that. The player is
+// pinned and stays put while the title bounces up behind it. So while the page
+// is locked, vertical drags are cancelled. That also cancels Safari's own pull
+// to refresh, so pulling down is handled here instead.
+//
+// Sideways drags, pinches, and drags in a panel or anything else that scrolls
+// on its own are left alone.
+const PLAYER = "#player-container-id, #movie_player, #player-control-overlay, .player-control-overlay";
+const SCRUBBER = '[role="slider"], input, yt-progress-bar, [class*="progress-bar" i], [class*="progressbar" i]';
+const PANEL = 'ytm-engagement-panel, ytm-sheet-view-model, ytm-menu, [role="dialog"]';
+const REFRESH_PULL = 90; // px to pull before letting go refreshes
+
+let drag = null;
+let refreshPill = null;
+
+function scrollsItself(target) {
+  for (let el = target; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    if (el === lockedScroller) return false;
+    if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) return true;
+  }
+  return false;
+}
+
+// iPhones have no fullscreen flag for YouTube's own full-window player, so
+// also treat a player that fills the screen as fullscreen.
+function isPlayerFullscreen() {
+  if (document.fullscreenElement || document.webkitFullscreenElement) return true;
+  const player = document.querySelector("#player-container-id");
+  return !!player && player.getBoundingClientRect().height > window.innerHeight * 0.9;
+}
+
+function showRefreshPill(pull) {
+  if (pull < 12) return hideRefreshPill();
+  if (!refreshPill) {
+    refreshPill = document.createElement("div");
+    refreshPill.className = "rp-tv-refresh";
+    refreshPill.style.cssText = "position:fixed;left:50%;z-index:3;pointer-events:none;" +
+      "padding:8px 14px;border-radius:18px;background:#272727;color:#f1f1f1;" +
+      "font:13px Roboto,sans-serif;white-space:nowrap;";
+    document.body.appendChild(refreshPill);
+  }
+  const player = document.querySelector("#player-container-id");
+  const top = player ? Math.max(0, player.getBoundingClientRect().bottom) : 48;
+  refreshPill.textContent = pull >= REFRESH_PULL ? "Release to refresh" : "Pull to refresh";
+  refreshPill.style.top = `${Math.round(top + Math.min(pull, REFRESH_PULL) / 3)}px`;
+  refreshPill.style.opacity = String(Math.min(1, pull / REFRESH_PULL));
+  refreshPill.style.transform = "translateX(-50%)";
+}
+
+function hideRefreshPill() {
+  if (refreshPill) refreshPill.remove();
+  refreshPill = null;
+}
+
+function endDrag(refresh) {
+  const pulled = drag && drag.pull >= REFRESH_PULL;
+  drag = null;
+  hideRefreshPill();
+  if (refresh && pulled) location.reload();
+}
+
+if (isMobile) {
+  window.addEventListener("touchstart", e => {
+    endDrag(false); // a second finger cancels the pull
+    if (e.touches.length !== 1 || getPageType() !== "video" || !e.target.closest) return;
+    clampWatchScroll(); // so a drag right after a page change is covered too
+    const onPlayer = !!e.target.closest(PLAYER);
+    if (onPlayer && (!SETTINGS.suggested || isPlayerFullscreen() || e.target.closest(SCRUBBER))) return;
+    if (!onPlayer && (e.target.closest(PANEL) || scrollsItself(e.target))) return;
+    drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, onPlayer, vertical: null, pull: 0 };
+  }, { capture: true, passive: true });
+
+  window.addEventListener("touchmove", e => {
+    if (!drag || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - drag.x;
+    const dy = e.touches[0].clientY - drag.y;
+    // The first movement decides: Safari commits to scrolling straight away.
+    if (drag.vertical === null && (dx || dy)) drag.vertical = Math.abs(dy) >= Math.abs(dx);
+    if (!drag.vertical) return;
+    if (drag.onPlayer) {
+      e.stopImmediatePropagation();
+      if (e.cancelable) e.preventDefault();
+    } else if (lockedScroller && e.cancelable) {
+      e.preventDefault();
+      drag.pull = dy;
+      showRefreshPill(dy);
+    }
+  }, { capture: true, passive: false });
+
+  window.addEventListener("touchend", () => endDrag(true), { capture: true, passive: true });
+  window.addEventListener("touchcancel", () => endDrag(false), { capture: true, passive: true });
+}
+
 let styleEl = null;
  
 function applyRules(settings) {
@@ -389,7 +503,7 @@ function applyRules(settings) {
       const pageType = getPageType();
  
       if (pageType === "video") {
-        const actionBar = document.querySelector("ytm-slim-video-action-bar-renderer");
+        const actionBar = belowPlayerBlock();
         if (actionBar) {
           const div = document.createElement("div");
           div.className = "rp-tv-message";
@@ -420,8 +534,75 @@ function init() {
   applyRules(SETTINGS);
 }
  
+// Left guide (burger menu). YouTube now draws it as one flat list (Home,
+// Shorts, You, Subscriptions, Movies & TV, Music, Live, More) rather than in
+// separate sections, so the section rule above no longer catches the extras,
+// and the Shorts entry has no link to match. Go by each entry's label
+// instead, and keep only what's listed here; anything YouTube adds later is
+// hidden by default. Channels under Subscriptions are kept by their link.
+const GUIDE_KEEP = new Set([
+  "home", "you", "subscriptions", "all subscriptions", "show more", "show fewer",
+  "history", "playlists", "watch later", "liked videos", "your videos",
+  "your channel", "your clips", "your courses", "your podcasts", "downloads"
+]);
+// Never kept, even though some of them link to a channel page.
+const GUIDE_BLOCK = new Set([
+  "shorts", "movies & tv", "music", "live", "more", "explore", "trending",
+  "gaming", "news", "sport", "sports", "learning", "podcasts", "playables",
+  "shopping", "fashion & beauty", "courses", "films", "youtube premium",
+  "youtube music", "youtube kids", "youtube studio", "youtube labs"
+]);
+const GUIDE_ROW_TAGS = "ytd-guide-entry-renderer, ytd-guide-collapsible-entry-renderer, " +
+  "ytd-guide-collapsible-section-entry-renderer > #header, ytd-mini-guide-entry-renderer";
+const GUIDE_CLICKABLE = 'a[href], [role="link"], [role="button"], button, tp-yt-paper-item';
+
+function textOf(el) {
+  return (el.textContent || "").replace(/\s+/g, " ").trim();
+}
+
+function guideLabel(el) {
+  const title = el.querySelector(".title, yt-formatted-string, [class*='title']");
+  return ((title && textOf(title)) || el.getAttribute("aria-label") ||
+          el.getAttribute("title") || textOf(el)).toLowerCase();
+}
+
+// The whole row an entry sits in: a known renderer if there is one, else
+// climb from the link while the parent shows no other text.
+function guideRow(clickable, root) {
+  const known = clickable.closest(GUIDE_ROW_TAGS);
+  if (known && root.contains(known)) return known;
+  const own = textOf(clickable);
+  let row = clickable;
+  while (row.parentElement && row.parentElement !== root && textOf(row.parentElement) === own) {
+    row = row.parentElement;
+  }
+  return row;
+}
+
+function filterGuide() {
+  if (isMobile || !SETTINGS.suggested) return;
+  const roots = document.querySelectorAll("ytd-guide-renderer, ytd-mini-guide-renderer, tp-yt-app-drawer#guide");
+  for (const root of roots) {
+    for (const el of root.querySelectorAll(GUIDE_CLICKABLE)) {
+      if (el.closest(".rp-tv-guide-hidden")) continue;
+      const label = guideLabel(el);
+      if (!label) continue;
+      const href = el.getAttribute("href") || "";
+      const isChannel = /^\/(@|channel\/)/.test(href);
+      const keep = !GUIDE_BLOCK.has(label) && (GUIDE_KEEP.has(label) || isChannel);
+      if (keep) continue;
+      const row = guideRow(el, root);
+      // Never hide a block that holds a kept entry (the You group, say).
+      if ([...row.querySelectorAll(GUIDE_CLICKABLE)].some(c => c !== el &&
+          GUIDE_KEEP.has(guideLabel(c)))) continue;
+      row.classList.add("rp-tv-guide-hidden");
+    }
+  }
+}
+
 let lastUrl = location.href;
 setInterval(() => {
+  filterGuide();
   watchSidebar();
   nudgePlayer();
   clampWatchScroll();
@@ -438,7 +619,18 @@ const observer = new MutationObserver(() => {
     document.documentElement.appendChild(styleEl);
   }
 });
-observer.observe(document.documentElement, { childList: true, subtree: false });
- 
-init();
+
+// At document-start the page can be so new it has no <html> element yet;
+// wait for it before adding styles.
+function whenRootExists(fn) {
+  if (document.documentElement) return fn();
+  new MutationObserver((_, obs) => {
+    if (document.documentElement) { obs.disconnect(); fn(); }
+  }).observe(document, { childList: true });
+}
+
+whenRootExists(() => {
+  observer.observe(document.documentElement, { childList: true, subtree: false });
+  init();
+});
  
